@@ -1,0 +1,24 @@
+{
+  "$schema": "https://t3.codes/schema/t3.json",
+  "defaultThreadEnvMode": "worktree",
+  "scripts": [
+    {
+      "name": "Link shared .venv",
+      "command": "[ -e .venv ] || ln -s \"$(dirname \"$(git rev-parse --path-format=absolute --git-common-dir)\")/.venv\" .venv",
+      "icon": "configure",
+      "runOnWorktreeCreate": true,
+      "async": false
+    },
+    {
+      "name": "Run tests",
+      "command": ".venv/bin/python -m pytest -q",
+      "icon": "test"
+    },
+    {
+      "name": "API server :8500",
+      "command": ".venv/bin/python server.py",
+      "icon": "play",
+      "stopOnSettle": true
+    }
+  ]
+}
