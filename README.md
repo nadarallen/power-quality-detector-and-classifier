@@ -12,6 +12,12 @@
 
 ---
 
+## Project Context
+
+This is my 2026 college major project (Allen Nadar). I built the IEEE 9-bus simulation model in MATLAB/Simulink, generated the disturbance datasets from it, and built the machine learning pipeline that detects and classifies the disturbances.
+
+---
+
 ## 1. Project Overview
 
 This repository implements an end-to-end, scientifically validated, and standards-aligned system for simulating, detecting, extracting, and categorizing **Power Quality Disturbances (PQD)** in high-voltage electrical transmission grids.
