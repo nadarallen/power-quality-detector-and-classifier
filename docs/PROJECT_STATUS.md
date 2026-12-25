@@ -2,10 +2,10 @@
 
 **Document Reference**: `docs/PROJECT_STATUS.md`  
 **Date**: October 7, 2026  
-**Project Phase**: Phase 3 (Disturbance Datasets & Physical Audits) — **COMPLETE**  
-**Next Phase**: Phase 4 (60-Hz Machine Learning Training & Model Selection) — **PENDING**  
+**Project Phase**: Phase 4 (60-Hz Machine Learning Training & Evaluation) — **COMPLETE**  
+**Next Phase**: Phase 5 (Live Simulink Demonstration) — **PENDING**  
 **Pristine Model Checksum Status**: **VERIFIED** (`5D833D8FDC5086B7BEC437A30A7829B4EA6D1B9BEFA93DF75E7CA0631BEB084D`)  
-**Test Suite Status**: **322 passed**, 2 skipped, 0 failed  
+**Test Suite Status**: **323 passed**, 1 skipped, 0 failed (December 26, 2026)  
 
 ---
 
@@ -57,7 +57,7 @@ The current project architecture follows an unbroken physical-to-digital chain o
                            │
                            ▼
 ┌────────────────────────────────────────────────────────┐
-│  F. Machine Learning Classification                    │  [PENDING - Phase 4]
+│  F. Machine Learning Classification                    │  [COMPLETED]        
 │     (Legacy 50-Hz MLP evaluated as OUT_OF_DOMAIN)      │
 └──────────────────────────┬─────────────────────────────┘
                            │
@@ -79,9 +79,9 @@ The current project architecture follows an unbroken physical-to-digital chain o
 - **Physical Disturbance Generation**: **COMPLETED** (All 8 classes implemented, synthesized, and audited).
 - **Dataset Synthesis**: **COMPLETED** (9,184 total frames across 8 classes, 32 operating conditions, 0 leakage).
 - **Production DSP Engine**: **COMPLETED** (32 features, phase-aware orthogonal SNR, numerical parity $< 10^{-3}$).
-- **Three-Phase Event Engine**: **READY** (Unit and integration tested with 300 tests).
+- **Three-Phase Event Engine**: **READY** (Unit and integration tested in the main test suite).
 - **REST Telemetry & Ingest Server**: **READY** (`server.py`, ThreadingHTTPServer, SSE endpoints operational).
-- **Machine Learning (60-Hz Native)**: **PENDING** (To be trained in Phase 4 under strict protocol).
+- **Machine Learning (60-Hz Native)**: **COMPLETED** (Phase 4: 99.92% on the locked test set. Used by `app.py`; the live server still runs the legacy 50 Hz model).
 - **Live Interactive Demonstration MVP**: **PENDING** (Interactive controller and real-time dashboard planned for Phase 5).
 
 ---
@@ -194,13 +194,13 @@ To guarantee experimental integrity and reproducibility, the following artifacts
 
 ## 8. Automated Testing & Verification State
 
-The automated regression test suite contains **300 tests**, all of which pass:
+The automated regression test suite contains **324 tests**; one is skipped without DAQ hardware and the rest pass:
 
 ```
-================= 300 passed, 2 skipped, 2 warnings in 7.67s ==================
+================= 323 passed, 1 skipped, 2 warnings ==================
 ```
 
-### Breakdown of Test Suites
+### Breakdown of Test Suites (Phase 3 count, 300 tests)
 - **Gate 3D / 3E / 3F (Voltage Sag)**: 29 tests
 - **Gate 3G / 3H / 3I (Voltage Swell)**: 25 tests
 - **Gate 3J / 3K / 3L (Voltage Interruption)**: 26 tests
@@ -217,7 +217,7 @@ The automated regression test suite contains **300 tests**, all of which pass:
 ```
 ============================================================
 PHASE 3 STATUS  = COMPLETE
-PHASE 4 (ML)    = PENDING
+PHASE 4 (ML)    = COMPLETE
 PHASE 5 (DEMO)  = PENDING
 ============================================================
 ```

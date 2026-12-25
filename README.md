@@ -4,7 +4,7 @@
 > **Next Engineering Phase:** Phase 5 — Live Simulink Demonstration MVP (**PENDING**)  
 > **Optional Extension:** Phase 6 — Embedded ESP32 Hardware-in-the-Loop Deployment (**FUTURE / OPTIONAL**)  
 >
-> [![Tests](https://img.shields.io/badge/tests-322%20passed-brightgreen.svg)](tests/)
+> [![Tests](https://img.shields.io/badge/tests-323%20passed-brightgreen.svg)](tests/)
 > [![Sampling](https://img.shields.io/badge/sampling-5%20kHz%20%7C%20200%20ms-blue.svg)](dsp/)
 > [![Grid](https://img.shields.io/badge/grid-WSCC%2060%20Hz%20IEEE%209--bus-orange.svg)](IEEE_9bus/)
 > [![Classes](https://img.shields.io/badge/classes-8%20disturbances%20audited-success.svg)](data/ieee9bus_60hz/)
@@ -40,7 +40,7 @@ The primary architecture bridges an electromagnetic simulation of the **WSCC 3-M
 |   +---------------------------------------------------------------------+   |
 |   |         MATLAB Acquisition & Resampling Bridge (5,000 Hz)           |   |
 |   |  - Continuous discrete representation (Ts = 200 us, N = 1000)       |   |
-|   |  - HTTP Streaming Ingestion Adapter (/api/simulink/ingest_chunk)     |   |
+|   |  - HTTP Streaming Ingestion Adapter (/api/ingest/simulink)          |   |
 |   +---------------------------------------------------------------------+   |
 |                                      |                                      |
 |                                      v  JSON / Binary POST                  |
@@ -133,7 +133,9 @@ power-quality-detector-and-classifier/
 ├── .gitignore                     # Git hygiene and artifact exclusion rules
 ├── app.py                         # Interactive Streamlit research dashboard
 ├── dashboard_backend.py           # Backend helpers for waveform loading & inference
-├── requirements.txt               # Complete Python dependencies
+├── requirements.txt               # Pinned packages for the server, DSP and tests
+├── requirements-dashboard.txt     # Adds Streamlit and Plotly for app.py
+├── requirements-optional.txt      # Adds TensorFlow, Firebase and serial packages
 ├── server.py                      # REST & SSE Telemetry server (port 8500)
 ├── app_frontend.py                # Alternative dashboard UI launcher
 │
@@ -204,7 +206,7 @@ power-quality-detector-and-classifier/
 ├── scripts/                       # Dataset generators, validators, and audit scripts
 │   ├── generate_ieee_waveform_graphs.py # Publication-quality standards-annotated waveform generator
 │   └── verify_dataset_freeze.py   # Cryptographic dataset manifest auditor
-├── tests/                         # Complete automated test suite (322 passed)
+├── tests/                         # Complete automated test suite (323 passed)
 ├── web/                           # Live laboratory oscilloscope dashboard UI
 │
 ├── firmware/                      # Optional Phase 6 ESP32 C++ firmware (PlatformIO)
@@ -220,6 +222,8 @@ power-quality-detector-and-classifier/
 The repository includes a modern, interactive Streamlit research platform ([`app.py`](app.py)) demonstrating power-quality disturbance detection and classification across two operational modes:
 
 ```bash
+pip install -r requirements-dashboard.txt
+
 # Launch the interactive research dashboard
 streamlit run app.py
 ```
@@ -268,16 +272,30 @@ Each generated figure features a three-panel comparative layout:
 The complete test suite verifies mathematical parity, signal processing invariants, physical disturbance generation, model inference, and dashboard backend services:
 
 ```bash
+pip install -r requirements.txt   # Python 3.12 or newer
+
 # Run the full project test suite
 pytest -v
 ```
 
 **Test Execution Results:**
 - **Total Tests:** 324
-- **Passed:** 322
-- **Skipped:** 2 (CUDA acceleration conditionally skipped on CPU environments)
+- **Passed:** 323
+- **Skipped:** 1 (needs physical DAQ hardware)
 - **Failed:** 0
-- **Execution Time:** ~13.5 seconds
+- Checked December 26, 2026 in a fresh Linux clone with Python 3.12.
+
+**Which accuracy figure belongs to which model:**
+
+| Model | Data | Features | Test accuracy |
+|---|---|:---:|:---:|
+| Phase 4C candidate MLP (`experiments/phase4c/models/`), used by `app.py` | 60 Hz IEEE 9-bus simulation, locked test set | 32 | 99.92% |
+| Legacy MLP (`ml/models/model_weights_32.json`), used by `server.py` | 50 Hz synthetic BARC data | 32 | 99.40% |
+| Legacy baseline MLP (`ml/models/model_weights.json`), used by `/api/predict` and the web page simulator | 50 Hz synthetic BARC data | 8 | 96.80%* |
+
+\* Measured on `data/splits/test.csv`. This model is older than the locked split, so some of these rows may have been in its training data. The 96.87% in older documents is a retrained scikit-learn version of the same network.
+
+The live server still runs the 50 Hz model, so its labels for 60 Hz Simulink frames are not reliable and are flagged `MODEL_DOMAIN_MISMATCH`.
 
 > **Scope of Validation & Performance Claims**:
 > - **Evaluation Domain**: Model generalization metrics (99.92% accuracy, 99.93% macro F1) are measured on the trajectory-disjoint held-out test partition (1,295 frames across 40 unseen trajectories) of the simulated WSCC 9-bus grid model. While robust to unseen network operating points within the physical simulation envelope, these results reflect electromagnetic simulations and have not yet been evaluated on real-world utility physical grid substation PMU recordings.

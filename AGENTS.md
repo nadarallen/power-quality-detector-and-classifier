@@ -153,7 +153,7 @@ RISKS / FOLLOW-UPS: <≤ 5 bullets>
 
 ## 8. Project quick facts
 
-- Python 3.12, venv at `.venv` (managed with uv). No `requirements.txt` is tracked yet (open task).
+- Python 3.12, venv at `.venv` (managed with uv). Install with `uv pip install -r requirements.txt`; edit the `.in` files, not the `.txt` files.
 - Tests: `pytest.ini` → `tests/`. Server: `.venv/bin/python server.py` (port 8500).
 - Signal conventions: fs = 5 kHz, 1000 samples per 10-cycle window at 50 Hz, 3-phase L1/L2/L3.
 - Existing deep docs: `docs/ARCHITECTURE.md`, `docs/PROJECT_STATE.md`, audits under `docs/`.
