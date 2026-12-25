@@ -1,0 +1,11 @@
+# Server, signal processing, dataset scripts and tests (Python 3.12 or newer).
+# Edit this file, then run:
+#   uv pip compile --universal --python-version 3.12 requirements.in -o requirements.txt
+jsonschema
+matplotlib==3.11.2
+numpy==2.5.3
+pandas==3.0.6
+pytest==9.1.1
+# The saved models were pickled with this version.
+scikit-learn==1.9.0
+scipy==1.18.1

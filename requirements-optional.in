@@ -1,0 +1,7 @@
+# Only for retraining the old 50 Hz Keras model (ml/), Firebase logging
+# (firebase/) and the ESP32 serial test harness (validation/).
+#   uv pip compile --universal --python-version 3.12 requirements-optional.in -o requirements-optional.txt
+-r requirements.in
+firebase-admin
+pyserial
+tensorflow
