@@ -107,7 +107,7 @@ A dedicated interactive dashboard subsystem integrated into `IEEE_9bus_PQD_LIVE_
 
 ### 3.2 Streaming Bridge (`integration/matlab/stream_simulink_live.m`)
 - Resamples variable-step simulation output to exact 5 kHz grid frames.
-- Streams 50 ms chunks (250 samples) with zero-copy HTTP POST requests to `/api/simulink/ingest_chunk`.
+- Streams 50 ms chunks (250 samples) with zero-copy HTTP POST requests to `/api/ingest/simulink`.
 
 ### 3.3 Backend Processing Pipeline (`pipeline/realtime_pipeline.py`)
 - Continuously maintains a 200 ms rolling ring buffer (1,000 samples).

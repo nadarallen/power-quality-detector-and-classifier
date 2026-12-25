@@ -86,7 +86,7 @@ Whenever two files, docstrings, or discussions conflict:
 
 | Component | Authoritative File | Operational Description |
 |---|---|---|
-| **Automated Ingestion Script** | `integration/matlab/send_simulink_pqd_auto.m` | Executes Simulink simulation, resamples Bus 5 measurements to 5 kHz, and POSTs chunks to `/api/simulink/ingest_chunk`. |
+| **Automated Ingestion Script** | `integration/matlab/send_simulink_pqd_auto.m` | Executes Simulink simulation, resamples Bus 5 measurements to 5 kHz, and POSTs chunks to `/api/ingest/simulink`. |
 | **Live Streaming Script** | `integration/matlab/stream_simulink_live.m` | Streams active simulation buffer in real time via HTTP chunks. |
 | **MATLAB Client Engine** | `integration/matlab/pqd_stream_client.m` | High-level MATLAB client wrapper for interacting with Python server API. |
 
@@ -106,7 +106,7 @@ Whenever two files, docstrings, or discussions conflict:
 
 | Component | Authoritative File | Operational Description |
 |---|---|---|
-| **FastAPI / HTTP Server** | `server.py` | Serves REST API (`/api/health`, `/api/simulink/ingest_chunk`, `/api/telemetry/stream` SSE, `/api/events`) and static frontend. |
+| **HTTP Server (Python standard library)** | `server.py` | Serves REST API (`/api/health`, `/api/ingest/simulink`, `/api/stream/telemetry` SSE, `/api/events`) and static frontend. |
 | **Laboratory Oscilloscope UI** | `web/index.html`, `web/styles.css`, `web/app.js` | CRT oscilloscope display, real-time 3-phase Bus 5 waveform plotting, FFT spectrum analyzer, and classification telemetry. |
 | **Streamlit / Dashboard Launcher** | `app_frontend.py` | Alternative UI launcher and frontend entry point. |
 
