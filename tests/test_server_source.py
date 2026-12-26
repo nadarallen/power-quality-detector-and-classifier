@@ -221,3 +221,30 @@ def test_concurrent_ingest_and_source_switch(live_server):
     t1.join()
     t2.join()
     assert errors == []
+
+
+def test_simulink_device_id_updates_telemetry(live_server):
+    ch = _sine_frame(50.0)
+    status, body1 = _request(
+        f"{live_server}/api/ingest/simulink",
+        "POST",
+        {"device_id": "CUSTOM_BUS_9", "channels": ch},
+    )
+    assert status == 200
+    assert body1["device_id"] == "CUSTOM_BUS_9"
+
+    status, tel1 = _request(f"{live_server}/api/telemetry")
+    assert status == 200
+    assert tel1["device_id"] == "CUSTOM_BUS_9"
+
+    status, body2 = _request(
+        f"{live_server}/api/ingest/simulink",
+        "POST",
+        {"device_id": "CUSTOM_BUS_12", "channels": ch},
+    )
+    assert status == 200
+    assert body2["device_id"] == "CUSTOM_BUS_12"
+
+    status, tel2 = _request(f"{live_server}/api/telemetry")
+    assert status == 200
+    assert tel2["device_id"] == "CUSTOM_BUS_12"

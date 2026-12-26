@@ -202,7 +202,7 @@ class RealtimePQPipeline:
             }
             self.last_frame_telemetry = telemetry_snapshot
 
-        # Persist completed events and notify outside the lock using local values
+        # Persist completed events and notify using local values (note: ingest_samples holds self._lock across this call to preserve frame order across source switches, so a slow save delays telemetry reads and source switches)
         for evt in events:
             try:
                 self.store.save_event(evt)
@@ -231,6 +231,9 @@ class RealtimePQPipeline:
         """
         Ingests an arbitrary-length streaming chunk of samples into the ring buffer,
         extracts ready WaveformFrame sliding windows, and executes pipeline analysis.
+        Holds self._lock across process_frame (so persistence and callbacks run under
+        the lock) to keep frames in order across a source switch; a slow save delays
+        telemetry reads and source switches.
         Returns all newly completed PQEvents.
         """
         with self._lock:

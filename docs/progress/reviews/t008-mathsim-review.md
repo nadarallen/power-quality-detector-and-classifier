@@ -61,3 +61,9 @@ Matches `server.py`, `pipeline/realtime_pipeline.py`, and `storage/event_store.p
 ## What could not be run
 
 - `tests/test_web_math_sim.py` was **skipped** by pytest because `node` is not installed in this sandbox (`370 passed, 2 skipped` in `pytest -q --tb=short -x tests`).
+
+## After the review
+
+- **Finding 1 (`sysFreq` formula)**: Updated `extractFeaturesDSP` in `web/app.js` to `(crossings.length - 1) / (2.0 * span)`; proven by `tests/test_web_math_sim.py::test_web_math_sim_classification_and_features` (`freq_checks` in `tests/web/math_sim_check.js`).
+- **Finding 2 (`ring_buffer.device_id` on Simulink ingest)**: Updated `/api/ingest/simulink` in `server.py` to also set `SHARED_PIPELINE.ring_buffer.device_id = device_id` under `SOURCE_LOCK`; proven by `tests/test_server_source.py::test_simulink_device_id_updates_telemetry`.
+- **Finding 3 (untrue lock comment)**: Updated `ingest_samples` docstring and `process_frame` comment in `pipeline/realtime_pipeline.py` to state that `self._lock` is held across `process_frame` to preserve frame order across source switches and that slow saves delay telemetry reads and source switches.
