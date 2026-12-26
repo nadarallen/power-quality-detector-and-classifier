@@ -737,7 +737,13 @@ function setInjectionMode(mode, notifyServer = true, isUserAction = true) {
   }
   if (simulinkCard) simulinkCard.style.display = (mode === 'simulink') ? 'block' : 'none';
 
-  const modeLabel = (mode === 'hardware') ? 'MOCK / LIVE HARDWARE' : ((mode === 'simulink') ? 'SIMULINK' : mode.toUpperCase());
+  const modeLabels = {
+    hardware: 'MOCK / LIVE HARDWARE',
+    simulink: 'SIMULINK',
+    simulation: 'MATH SIMULATION',
+    dataset: 'BARC DATA'
+  };
+  const modeLabel = modeLabels[mode] || mode.toUpperCase();
   const statusModeText = document.getElementById('status-mode-text');
   if (statusModeText) statusModeText.textContent = `MODE: ${modeLabel}`;
 
@@ -1132,7 +1138,7 @@ function handleTelemetryData(telem) {
       lampEl.className = (telem.hardware_state === 'ACQUIRING' || telem.hardware_state === 'CONNECTED') ? 'lamp-led green' : 'lamp-led amber';
     }
   }
-  if (telem.source_type) {
+  if (telem.source_type && currentInjectionMode !== 'simulation' && currentInjectionMode !== 'dataset') {
     const modeEl = document.getElementById('status-mode-text');
     if (modeEl) {
       const hwState = telem.hardware_state ? ` (${telem.hardware_state})` : '';
