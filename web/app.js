@@ -150,16 +150,19 @@ function synthesizePhaseSample(phaseRad, distType, t, dt, V_nom, f0, noiseStd) {
   let val = V_nom * Math.sin(2 * Math.PI * f0 * t + phaseRad);
 
   if (distType === 'Sag') {
-    val *= 0.817; // Scaled so V_rms = 0.579 pu
+    if (t >= 0.050 && t <= 0.150) val *= 0.6;
   } else if (distType === 'Swell') {
-    val *= 1.215; // Scaled so V_rms = 0.860 pu, V_peak = 1.457 pu
+    if (t >= 0.050 && t <= 0.150) val *= 1.4;
   } else if (distType === 'Interruption') {
-    val *= 0.030; // IEEE Std 1159 Clause 3.1.34: Residual voltage strictly < 0.10 pu (V_rms ~ 0.021 pu)
+    if (t >= 0.045 && t <= 0.155) val *= 0.03;
   } else if (distType === 'Harmonics') {
-    val += 0.08 * V_nom * Math.sin(2 * Math.PI * 3 * f0 * t + 3 * phaseRad) + 0.04 * V_nom * Math.sin(2 * Math.PI * 5 * f0 * t + 5 * phaseRad);
+    val += -0.055 * V_nom * Math.sin(2 * Math.PI * 3 * f0 * t + 3 * phaseRad) + 0.045 * V_nom * Math.sin(2 * Math.PI * 5 * f0 * t + 5 * phaseRad);
   } else if (distType === 'Transient') {
-    if (t >= 0.04 && t <= 0.045) {
-      val += 0.56 * V_nom * Math.sin(2 * Math.PI * 500 * t);
+    const period = 1.0 / f0;
+    const tPeak0 = (Math.PI / 2 - phaseRad) / (2 * Math.PI * f0);
+    const tCenter = tPeak0 + Math.round((0.040 - tPeak0) / period) * period;
+    if (Math.abs(t - tCenter) <= 0.0025) {
+      val += 0.6 * V_nom * Math.cos(2 * Math.PI * 500 * (t - tCenter));
     }
   } else if (distType === 'Flicker') {
     val *= (1.0 + 0.04 * Math.sin(2 * Math.PI * 8.0 * t));
@@ -171,8 +174,13 @@ function synthesizePhaseSample(phaseRad, distType, t, dt, V_nom, f0, noiseStd) {
     }
   }
 
-  // Add Gaussian measurement noise matching BARC SNR ~45 dB
-  val += (Math.random() - 0.5) * 2.0 * noiseStd;
+  // Add Gaussian measurement noise (Box-Muller, guarded against log(0))
+  if (noiseStd > 0) {
+    const u1 = Math.max(1e-12, Math.random());
+    const u2 = Math.random();
+    const z = Math.sqrt(-2.0 * Math.log(u1)) * Math.cos(2.0 * Math.PI * u2);
+    val += z * noiseStd;
+  }
   return val;
 }
 
@@ -229,7 +237,7 @@ function generateWaveform(distType) {
   const f0 = 50.0;
   // Nominal per-unit peak is 1.012 pu, nominal RMS is 0.708 pu (1 / sqrt(2))
   const V_nom = 1.012 * ampModifier;
-  const noiseStd = (noiseLevelPercent / 100.0) * 0.005;
+  const noiseStd = (noiseLevelPercent / 1.5) * 0.004;
 
   // Determine disturbance per phase based on selected injection target
   const distL1 = (selectedPhase === 'ALL' || selectedPhase === 'L1') ? distType : 'Normal';
@@ -300,33 +308,70 @@ function extractFeaturesDSP(waveform) {
   let harmonicSq = h3 * h3 + h5 * h5 + h7 * h7;
   let thd = h1 > 1e-4 ? (Math.sqrt(harmonicSq) / h1) * 100.0 : 0.0;
 
-  // 3. Zero-Crossing System Frequency
-  let zc = 0;
+  // 3. Zero-Crossing System Frequency (interpolated, 4 ms debounce)
+  const dt = 1.0 / SAMPLE_RATE;
+  const crossings = [];
   for (let i = 1; i < N; i++) {
-    if ((waveform[i - 1] < 0 && waveform[i] >= 0) || (waveform[i - 1] >= 0 && waveform[i] < 0)) {
-      zc++;
+    const a = waveform[i - 1];
+    const b = waveform[i];
+    if ((a < 0 && b >= 0) || (a >= 0 && b < 0)) {
+      const frac = a === b ? 0.0 : (-a) / (b - a);
+      const tCross = (i - 1 + frac) * dt;
+      if (crossings.length === 0 || tCross - crossings[crossings.length - 1] >= 0.004) {
+        crossings.push(tCross);
+      }
     }
   }
-  let sysFreq = zc / (2.0 * (N / SAMPLE_RATE));
+  let sysFreq = 50.0;
+  if (crossings.length >= 2) {
+    const span = crossings[crossings.length - 1] - crossings[0];
+    if (span > 0) {
+      sysFreq = Math.round(span * 100.0) / (2.0 * span);
+    }
+  }
   let domFreq = 50.0;
 
-  // 4. Disturbance Duration (ms)
+  // 4. Disturbance Duration (ms) via 1-cycle (100-sample) sliding RMS
   let abnormal = 0;
-  for (let i = 0; i < N; i++) {
-    let val = Math.abs(waveform[i]);
-    if (val < 0.65 || val > 1.05) abnormal++;
+  const cycleWin = 100;
+  if (N >= cycleWin) {
+    let winSumSq = 0;
+    for (let i = 0; i < cycleWin; i++) {
+      winSumSq += waveform[i] * waveform[i];
+    }
+    for (let i = cycleWin; i <= N; i++) {
+      const puRms = Math.sqrt(winSumSq / cycleWin) / 0.7071;
+      if (puRms < 0.90 || puRms > 1.10) abnormal++;
+      if (i < N) {
+        winSumSq += waveform[i] * waveform[i] - waveform[i - cycleWin] * waveform[i - cycleWin];
+        if (winSumSq < 0) winSumSq = 0;
+      }
+    }
   }
   let durationMs = (abnormal * 1000.0) / SAMPLE_RATE;
 
-  // 5. SNR dB
-  let noiseVar = 0;
-  for (let i = 0; i < N; i++) {
-    let est = peakV * Math.sin((2 * Math.PI * sysFreq * i) / SAMPLE_RATE);
-    let err = waveform[i] - est;
-    noiseVar += err * err;
+  // 5. SNR dB via second-difference noise estimator (periodic signal cancels)
+  let snrDb = 0.0;
+  if (h1 > 1e-4) {
+    const dAbs = [];
+    for (let i = 200; i < N; i++) {
+      dAbs.push(Math.abs(waveform[i] - 2.0 * waveform[i - 100] + waveform[i - 200]));
+    }
+    if (dAbs.length === 0) {
+      snrDb = 45.0;
+    } else {
+      dAbs.sort((x, y) => x - y);
+      const mid = Math.floor(dAbs.length / 2);
+      const med = dAbs.length % 2 === 1 ? dAbs[mid] : 0.5 * (dAbs[mid - 1] + dAbs[mid]);
+      const sigma = med / 0.6745 / Math.sqrt(6.0);
+      if (sigma <= 1e-12) {
+        snrDb = 45.0;
+      } else {
+        snrDb = Math.min(45.0, 20.0 * Math.log10((h1 / Math.SQRT2) / sigma));
+        if (!Number.isFinite(snrDb)) snrDb = 45.0;
+      }
+    }
   }
-  noiseVar /= N;
-  let snrDb = noiseVar > 1e-6 ? 10 * Math.log10((rmsV * rmsV) / noiseVar) : 45.0;
 
   return {
     rms_voltage: rmsV,
