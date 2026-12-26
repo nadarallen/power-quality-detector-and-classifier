@@ -115,7 +115,7 @@ document.addEventListener('DOMContentLoaded', () => {
 // Fetch neural network model weights from backend or local static file
 async function fetchModelWeights() {
   try {
-    const resp = await fetch('../ml/models/model_weights.json');
+    const resp = await fetch('/api/weights');
     if (resp.ok) {
       modelWeights = await resp.json();
       console.log('[PQD ML Engine] Loaded trained Keras MLP weights from model_weights.json');

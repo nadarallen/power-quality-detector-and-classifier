@@ -52,7 +52,7 @@ Response:
 ```json
 {
   "status": "online",
-  "model": "Compact MLP 8.4KB Int8",
+  "model": "MLP 8->64->32->8",
   "three_phase_engine": "active",
   "acquisition_source": "mock_hardware",
   "hardware_state": "CONNECTED",
@@ -88,7 +88,7 @@ curl -X POST http://localhost:8500/api/ingest \
 ```
 
 ### 3.2 Raw ADC Chunk Ingestion (`POST /api/ingest/chunk`)
-Accepts chunks of any length. With `is_raw_adc` set to `true` and a hardware adapter active, raw ADC counts are converted to per-unit first. With any other source the counts are **not** converted, so send per-unit values:
+Accepts chunks of any length. With `is_raw_adc` set to `true`, a `HardwareAdapter` (such as `mock_hardware`) must be active so raw ADC counts can be converted to per-unit; otherwise the server returns 400. For non-hardware sources, omit `is_raw_adc` (or set it to `false`) and send per-unit values:
 
 ```bash
 curl -X POST http://localhost:8500/api/ingest/chunk \
