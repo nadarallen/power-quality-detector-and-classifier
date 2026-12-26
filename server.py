@@ -229,6 +229,55 @@ def _parse_events_query(query: dict) -> dict:
     }
 
 
+def _validate_channel_samples(arr, name: str, max_pu=10.0) -> list:
+    if not isinstance(arr, list):
+        raise ValueError(f"Channel '{name}' must be an array")
+    if not (1 <= len(arr) <= 100000):
+        raise ValueError(f"Channel '{name}' must have 1 to 100000 samples")
+    for x in arr:
+        if not _is_finite_number(x):
+            raise ValueError(f"Channel '{name}' contains non-finite or non-numeric sample")
+        if max_pu is not None and abs(x) > max_pu:
+            raise ValueError(f"Channel '{name}' exceeds {max_pu} pu")
+    return arr
+
+
+def _validate_three_phase_channels(channels_raw, max_pu=10.0) -> dict:
+    if not isinstance(channels_raw, dict) or not channels_raw:
+        raise ValueError('Missing or invalid "channels" dictionary in payload')
+
+    phases = {}
+    for canonical, alias in (("L1", "Va"), ("L2", "Vb"), ("L3", "Vc")):
+        if canonical in channels_raw:
+            arr = channels_raw[canonical]
+        elif alias in channels_raw:
+            arr = channels_raw[alias]
+        else:
+            raise ValueError(f"Missing required phase '{canonical}' in channels")
+        phases[canonical] = _validate_channel_samples(arr, canonical, max_pu=max_pu)
+
+    first_len = len(phases["L1"])
+    for p in ("L2", "L3"):
+        if len(phases[p]) != first_len:
+            raise ValueError(f"Phase length mismatch: L1 has {first_len} samples, {p} has {len(phases[p])}")
+    return phases
+
+
+def _validate_current_channels(current_raw):
+    if current_raw is None:
+        return None
+    if not isinstance(current_raw, dict) or not current_raw:
+        raise ValueError("current_channels must be a non-empty object")
+    first_len = None
+    for name, arr in current_raw.items():
+        _validate_channel_samples(arr, str(name), max_pu=None)
+        if first_len is None:
+            first_len = len(arr)
+        elif len(arr) != first_len:
+            raise ValueError(f"Current channel length mismatch on '{name}'")
+    return current_raw
+
+
 class PQDServerRequestHandler(SimpleHTTPRequestHandler):
     timeout = 15
 
@@ -451,6 +500,9 @@ class PQDServerRequestHandler(SimpleHTTPRequestHandler):
             self._send_json(res)
         elif parsed.path == '/api/ingest':
             # Accepts a WaveformFrame JSON payload from remote edge/acquisition adapters
+            if not isinstance(data, dict):
+                self._send_json({'error': 'Payload must be a JSON object'}, status=400)
+                return
             try:
                 frame = WaveformFrame.from_dict(data)
                 events = SHARED_PIPELINE.process_frame(frame)
@@ -468,29 +520,54 @@ class PQDServerRequestHandler(SimpleHTTPRequestHandler):
                 self._send_json({'error': 'Payload must be a JSON object'}, status=400)
                 return
 
-            channels_raw = data.get('channels', {})
-            if not channels_raw or not isinstance(channels_raw, dict):
-                self._send_json({'error': 'Missing or invalid "channels" dictionary in payload'}, status=400)
-                return
-
             is_simulink = (parsed.path == '/api/ingest/simulink') or (data.get('source') == 'simulink')
 
             if is_simulink:
-                # Dedicated Simulink / Bus 5 handling
-                device_id = str(data.get('device_id', 'SIMULINK_IEEE9BUS_BUS5'))
-                seq_num = data.get('sequence_number', None)
-                sampling_rate_hz = float(data.get('sampling_rate_hz', 5000.0))
-                nominal_frequency_hz = float(data.get('nominal_frequency_hz', 60.0))
-                current_channels_raw = data.get('current_channels') or data.get('currents')
+                try:
+                    # Validate all metadata and channels before mutating any state
+                    seq_num = data.get('sequence_number', None)
+                    if seq_num is not None and (
+                        isinstance(seq_num, bool) or not isinstance(seq_num, int) or seq_num < 0
+                    ):
+                        raise ValueError('sequence_number must be null or a non-negative integer')
 
-                ts = data.get('timestamp_utc', None)
-                if ts is not None:
-                    try:
+                    if 'sampling_rate_hz' in data:
+                        sr_raw = data['sampling_rate_hz']
+                        if not _is_finite_number(sr_raw) or not (1000.0 <= float(sr_raw) <= 100000.0):
+                            raise ValueError('sampling_rate_hz must be a finite number between 1000 and 100000')
+                        sampling_rate_hz = float(sr_raw)
+                    else:
+                        sampling_rate_hz = 5000.0
+
+                    if 'nominal_frequency_hz' in data:
+                        nf_raw = data['nominal_frequency_hz']
+                        if not _is_finite_number(nf_raw) or not (40.0 <= float(nf_raw) <= 70.0):
+                            raise ValueError('nominal_frequency_hz must be a finite number between 40 and 70')
+                        nominal_frequency_hz = float(nf_raw)
+                    else:
+                        nominal_frequency_hz = 60.0
+
+                    if 'device_id' in data:
+                        device_id = data['device_id']
+                        if not isinstance(device_id, str) or not (1 <= len(device_id) <= 64) or not device_id.isprintable():
+                            raise ValueError('device_id must be a string of 1 to 64 printable characters')
+                    else:
+                        device_id = 'SIMULINK_IEEE9BUS_BUS5'
+
+                    ts = data.get('timestamp_utc', None)
+                    if ts is not None:
+                        if not _is_finite_number(ts) or float(ts) < 0.0:
+                            raise ValueError('timestamp_utc must be null or a finite non-negative number')
                         ts = float(ts)
-                    except (ValueError, TypeError):
-                        ts = None
 
-                # Auto-switch to SimulinkAdapter if not already active or parameters changed
+                    validated_channels = _validate_three_phase_channels(data.get('channels'), max_pu=10.0)
+                    current_raw = data['current_channels'] if 'current_channels' in data else data.get('currents')
+                    validated_currents = _validate_current_channels(current_raw)
+                except (ValueError, TypeError, OverflowError) as e:
+                    self._send_json({'error': f'Simulink ingestion validation error: {str(e)}'}, status=400)
+                    return
+
+                # All validation passed: switch source, set rates, and ingest
                 if not isinstance(ACTIVE_ADAPTER, SimulinkAdapter) or ACTIVE_ADAPTER.nominal_frequency_hz != nominal_frequency_hz:
                     set_active_source("simulink")
                 ACTIVE_ADAPTER.sampling_rate_hz = sampling_rate_hz
@@ -503,8 +580,8 @@ class PQDServerRequestHandler(SimpleHTTPRequestHandler):
 
                 try:
                     frame = ACTIVE_ADAPTER.ingest_chunk(
-                        channels=channels_raw,
-                        current_channels=current_channels_raw if isinstance(current_channels_raw, dict) else None,
+                        channels=validated_channels,
+                        current_channels=validated_currents,
                         timestamp_utc=ts,
                         sequence_number=seq_num,
                     )
@@ -531,25 +608,49 @@ class PQDServerRequestHandler(SimpleHTTPRequestHandler):
             else:
                 # Standard legacy chunk ingestion
                 try:
-                    is_raw_adc = bool(data.get('is_raw_adc', False))
-                    if is_raw_adc and isinstance(ACTIVE_ADAPTER, HardwareAdapter):
+                    if 'is_raw_adc' in data:
+                        is_raw_adc = data['is_raw_adc']
+                        if not isinstance(is_raw_adc, bool):
+                            raise ValueError('is_raw_adc must be a JSON boolean')
+                    else:
+                        is_raw_adc = False
+
+                    if is_raw_adc and not isinstance(ACTIVE_ADAPTER, HardwareAdapter):
+                        raise ValueError('is_raw_adc=true requires an active HardwareAdapter')
+
+                    ts = data.get('timestamp_utc', None)
+                    if ts is not None:
+                        if not _is_finite_number(ts) or float(ts) < 0.0:
+                            raise ValueError('timestamp_utc must be null or a finite non-negative number')
+                        ts = float(ts)
+
+                    # Raw ADC counts bypass the 10 pu input limit, but calibrated values must still be <= 10 pu
+                    validated_channels = _validate_three_phase_channels(
+                        data.get('channels'),
+                        max_pu=None if is_raw_adc else 10.0,
+                    )
+
+                    if is_raw_adc:
                         channels = ACTIVE_ADAPTER.calibration.raw_to_pu_frame({
-                            ch: np.asarray(arr) for ch, arr in channels_raw.items()
+                            ch: np.asarray(arr) for ch, arr in validated_channels.items()
                         })
+                        for ch, arr in channels.items():
+                            if not np.isfinite(arr).all() or np.any(np.abs(arr) > 10.0):
+                                raise ValueError(f"Calibrated channel '{ch}' exceeds 10.0 pu or is non-finite")
+                        calibrated = True
                     else:
                         channels = {
                             ch: np.asarray(arr, dtype=np.float32)
-                            for ch, arr in channels_raw.items()
+                            for ch, arr in validated_channels.items()
                         }
-                    ts = data.get('timestamp_utc', None)
-                    if ts is not None:
-                        ts = float(ts)
+                        calibrated = False
+
                     events = SHARED_PIPELINE.ingest_samples(channels, timestamp_utc=ts)
                     first_ch_len = len(next(iter(channels.values())))
                     self._send_json({
                         'status': 'success',
                         'samples_ingested': first_ch_len,
-                        'is_raw_adc_calibrated': is_raw_adc,
+                        'is_raw_adc_calibrated': calibrated,
                         'events_detected': len(events),
                         'event_ids': [e.event_id for e in events],
                         'telemetry': SHARED_PIPELINE.get_latest_telemetry()
