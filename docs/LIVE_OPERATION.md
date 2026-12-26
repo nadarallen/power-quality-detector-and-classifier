@@ -18,6 +18,9 @@ The system architecture supports four distinct operational modes without modifyi
 > [!NOTE]
 > Until an isolated physical measurement front-end is connected and verified, the system must **NEVER** be reported as "real-world validated". It is classified as **Hardware-Agnostic & Acquisition-Ready**.
 
+### Network Binding (`PQD_BIND_HOST`)
+By default, `server.py` binds to `127.0.0.1` (loopback only) and rejects requests whose `Host` header is not `localhost`, `127.0.0.1`, or `[::1]`. To expose the server to other devices on the local network (e.g. an external Simulink host), set `PQD_BIND_HOST=0.0.0.0` before starting `server.py`. When bound to a non-loopback address, the server logs a startup warning that anyone on the network can read and change data.
+
 ---
 
 ## 2. Dynamic Source Switching
