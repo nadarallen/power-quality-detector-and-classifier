@@ -8,6 +8,7 @@ _Owner: coordinator. Read this first in every new session. Keep it short: detail
 - **Next action:** Allen decides on T-008 (whether other devices on the network must reach the server), then fix the defects from the API review.
 - **Blockers:** none for software work. The hardware tasks are blocked on choosing acquisition hardware.
 - **Watch:** the tests write to the tracked `data/pq_events.db`; run `git restore data/pq_events.db` after them.
+- **T-003/T-004 review:** independent review at `docs/progress/reviews/t003-t004-review.md` (`Verdict: APPROVE WITH FIXES`).
 
 ## Board
 | ID | Task | Owner role | Owned paths | Status | Branch / result |
