@@ -3,12 +3,11 @@
 _Owner: coordinator. Read this first in every new session. Keep it short: detail goes in the linked files._
 
 ## Handoff (update before compaction, handoff, or the end of a session)
-- **Goal right now:** T-009 (`web/` dashboard fix) is in `review` on this branch. T-008 is pending user approval.
-- **Last verified state (2026-12-26):** a fresh Linux clone with `requirements.txt` passes 323 tests, 1 skipped (needs DAQ hardware); `scripts/verify_dataset_freeze.py` passes. Before this, seven integrity tests failed on every Linux clone because of line endings.
-- **Next action:** Independent review of T-008 (parts 1-3).
-- **Blockers:** none for software work. The hardware tasks are blocked on choosing acquisition hardware.
+- **Goal right now:** Software tasks T-002 to T-005, T-008, T-009, and T-009b are done. Next is the Phase 5 demo.
+- **Last verified state (2026-12-26):** The test suite passes 372 tests with 1 skipped (needs DAQ hardware).
+- **Next action:** Run the Phase 5 demo. Open tasks are T-006 and T-007 (hardware), T-010 (ADR), and T-011 (owner decision).
+- **Blockers:** none for software work. The hardware tasks (T-006, T-007) are blocked on choosing acquisition hardware; T-010 needs an ADR; T-011 needs a decision by the owner.
 - **Watch:** the tests write to the tracked `data/pq_events.db`; run `git restore data/pq_events.db` after them.
-- **T-003/T-004 review:** independent review at `docs/progress/reviews/t003-t004-review.md` (`Verdict: APPROVE WITH FIXES`).
 
 ## Board
 | ID | Task | Owner role | Owned paths | Status | Branch / result |
@@ -17,13 +16,14 @@ _Owner: coordinator. Read this first in every new session. Keep it short: detail
 | T-002 | Add a pinned dependency manifest (no requirements.txt or pyproject is tracked; fresh clones cannot run the tests) | devops-dev | pyproject.toml or requirements.txt | done | `requirements*.in` and `.txt`, `.gitattributes` |
 | T-003 | Confirm or reject API contract risks R1–R5 (docs/API_CONTRACTS.md) | qa-reviewer | docs/progress/reviews/api-risks.md | done | `docs/progress/reviews/api-risks.md` |
 | T-004 | Reconcile documentation inconsistencies (see below) | coordinator + architect | README.md, RUNTHISPROJECT.md, docs/PROJECT_STATE.md, docs/LIVE_OPERATION.md | done | README, RUNTHISPROJECT and seven files in `docs/` |
-| T-005 | Document the Firebase contract used by the mobile app and firmware | architect | docs/API_CONTRACTS.md | todo | — |
+| T-005 | Document the Firebase contract used by the mobile app and firmware | architect | docs/API_CONTRACTS.md | done | `docs/API_CONTRACTS.md` (`## Firebase`) |
 | T-006 | Measure on-device ESP32 inference latency (NFR-3) | backend-dev | firmware/ | blocked (hardware) | — |
 | T-007 | Physical validation protocol, Phase 6 (NFR-8, FR-15) | backend-dev + qa-reviewer | validation/ | blocked (hardware) | — |
 | T-008 | Fix the API defects from T-003 (network exposure, input checks, false calibration flag) | backend-dev | server.py, pipeline/, storage/, tests/ | done | parts 1-3 + review fixes complete |
 | T-009 | Web page: fit small screens, show only measured results | frontend-dev | web/ | done | `web/` on this branch |
-| T-009b | Fix Math Sim DSP features and signal generator (`extractFeaturesDSP`, `synthesizePhaseSample`, `generateWaveform`) | frontend-dev | web/app.js, tests/web/math_sim_check.js, tests/test_web_math_sim.py | review | `web/app.js` + Node/pytest check |
+| T-009b | Fix Math Sim DSP features and signal generator (`extractFeaturesDSP`, `synthesizePhaseSample`, `generateWaveform`) | frontend-dev | web/app.js, tests/web/math_sim_check.js, tests/test_web_math_sim.py | done | reviewed, fixes in |
 | T-010 | Let the live server use the 60 Hz Phase 4C model for 60 Hz frames | architect, backend-dev | dsp/phase_processor.py | todo | needs an ADR |
+| T-011 | Firestore rules, a checked event schema and a real firmware or app connection | architect | firebase/, firmware/, mobile_app/ | todo | needs a decision by the owner |
 
 Status values: todo · in progress · review · done · blocked · pending user approval.
 
