@@ -11,8 +11,11 @@
 
 // --- GLOBAL STATE ---
 let currentInjectionMode = 'simulink'; // 'simulink', 'simulation', 'dataset', 'hardware'
+let userSelectedMode = false;
 let currentInjectedDisturbance = 'Normal';
 let lastLoggedSimulinkFrame = -1;
+let lastTelemetry = null;
+let framesAtModeSwitch = null;
 let isAutoDemoRunning = false;
 let autoDemoInterval = null;
 let isTraceFrozen = false;
@@ -78,12 +81,35 @@ const BARC_DATASET_SAMPLES = {
 
 // --- INITIALIZATION ---
 document.addEventListener('DOMContentLoaded', () => {
+  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    isTraceFrozen = true;
+    const freezeBtn = document.getElementById('btn-freeze');
+    if (freezeBtn) freezeBtn.textContent = 'RUN TRACE';
+  }
+
   initProbabilityBars();
+  setInjectionMode('simulink', false, false);
   fetchModelWeights();
-  setInjectionMode('simulink');
   initOscilloscopeCanvas();
   startAnimationLoop();
   initTelemetryStream();
+
+  fetch('/api/health')
+    .then(resp => (resp.ok ? resp.json() : null))
+    .then(data => {
+      if (userSelectedMode) return;
+      const src = data && data.acquisition_source ? String(data.acquisition_source) : '';
+      let mode = 'simulink';
+      if (src === 'simulink') mode = 'simulink';
+      else if (src === 'simulation') mode = 'simulation';
+      else if (src.includes('hardware')) mode = 'hardware';
+      setInjectionMode(mode, false, false);
+    })
+    .catch(() => {
+      if (!userSelectedMode) {
+        setInjectionMode('simulink', false, false);
+      }
+    });
 });
 
 // Fetch neural network model weights from backend or local static file
@@ -444,6 +470,12 @@ function updateUI() {
   const injElem = document.getElementById('val-injected-name');
   const predElem = document.getElementById('val-predicted-name');
   const banner = document.getElementById('val-result-banner');
+  const domainNote = document.getElementById('val-domain-note');
+
+  if (domainNote) {
+    domainNote.hidden = true;
+    domainNote.textContent = '';
+  }
 
   if (injElem) injElem.textContent = currentInjectedDisturbance.toUpperCase();
   if (predElem) predElem.textContent = currentPrediction.predicted_class.toUpperCase();
@@ -490,6 +522,37 @@ function updateUI() {
   document.getElementById('feat-domfreq').textContent = currentFeatures.dominant_freq.toFixed(1);
   document.getElementById('feat-sysfreq').textContent = currentFeatures.system_freq.toFixed(2);
   document.getElementById('feat-snr').textContent = currentFeatures.snr.toFixed(1);
+
+  // 5. Bus L1/L2/L3 RMS & THD from local DSP
+  const phaseWaveforms = [
+    { key: 'l1', wf: waveformL1 },
+    { key: 'l2', wf: waveformL2 },
+    { key: 'l3', wf: waveformL3 }
+  ];
+  phaseWaveforms.forEach(({ key, wf }) => {
+    const f = extractFeaturesDSP(wf);
+    const rmsEl = document.getElementById(`bus-${key}-rms`);
+    const thdEl = document.getElementById(`bus-${key}-thd`);
+    if (f) {
+      if (rmsEl) rmsEl.textContent = `${f.rms_voltage.toFixed(2)} pu`;
+      if (thdEl) thdEl.textContent = `${f.thd.toFixed(1)}% THD`;
+    }
+  });
+
+  // 6. Bus system status & scope title
+  const statusBadge = document.getElementById('bus-system-status');
+  if (statusBadge) {
+    const isNormal = (currentInjectedDisturbance === 'Normal');
+    statusBadge.textContent = isNormal ? 'SYSTEM NORMAL' : 'DISTURBANCE INJECTED';
+    statusBadge.style.background = isNormal ? '#1f6feb' : '#d73a49';
+  }
+
+  const scopeTitle = document.getElementById('scope-title-label');
+  if (scopeTitle) {
+    scopeTitle.textContent = (currentInjectionMode === 'dataset')
+      ? '2. LABORATORY OSCILLOSCOPE (50 Hz, REDRAWN FROM BARC FEATURES)'
+      : '2. LABORATORY OSCILLOSCOPE (50 Hz SIMULATED SIGNAL)';
+  }
 }
 
 // Log event to Experiment Terminal Stream
@@ -516,16 +579,31 @@ function logExperimentEvent() {
 
   const line = document.createElement('div');
   line.className = 'terminal-line';
-  line.innerHTML = `
-    <span class="terminal-time">[${timeStr}]</span>
-    <span class="terminal-mode">${eventItem.mode}</span>
-    <span>INJECTED: <strong class="terminal-inj">${eventItem.injected}</strong></span>
-    <span>PREDICTED: <strong class="terminal-pred">${eventItem.predicted}</strong></span>
-    <span>CONF: ${eventItem.confidence}</span>
-    <span>RMS: ${eventItem.rms} pu</span>
-    <span>THD: ${eventItem.thd}</span>
-    <span class="${isMatch ? 'terminal-pass' : 'terminal-fail'}">${eventItem.result}</span>
-  `;
+
+  const appendSpan = (cls, text) => {
+    const sp = document.createElement('span');
+    if (cls) sp.className = cls;
+    sp.textContent = text;
+    line.appendChild(sp);
+  };
+  const appendLabeledStrong = (prefix, cls, val) => {
+    const sp = document.createElement('span');
+    sp.appendChild(document.createTextNode(prefix));
+    const st = document.createElement('strong');
+    st.className = cls;
+    st.textContent = val;
+    sp.appendChild(st);
+    line.appendChild(sp);
+  };
+
+  appendSpan('terminal-time', `[${timeStr}]`);
+  appendSpan('terminal-mode', eventItem.mode);
+  appendLabeledStrong('INJECTED: ', 'terminal-inj', eventItem.injected);
+  appendLabeledStrong('PREDICTED: ', 'terminal-pred', eventItem.predicted);
+  appendSpan('', `CONF: ${eventItem.confidence}`);
+  appendSpan('', `RMS: ${eventItem.rms} pu`);
+  appendSpan('', `THD: ${eventItem.thd}`);
+  appendSpan(isMatch ? 'terminal-pass' : 'terminal-fail', eventItem.result);
 
   container.prepend(line);
 }
@@ -555,11 +633,22 @@ function exportLogCSV() {
 function setSelectedPhase(phase) {
   selectedPhase = phase;
 
-  // Update button active classes
+  // Update button active classes and aria-pressed
   ['L1', 'L2', 'L3', 'ALL'].forEach(p => {
     const btn = document.getElementById(`phase-btn-${p}`);
-    if (btn) btn.classList.toggle('active', p === phase);
+    if (btn) {
+      const isActive = (p === phase);
+      btn.classList.toggle('active', isActive);
+      btn.setAttribute('aria-pressed', String(isActive));
+    }
   });
+
+  if (currentInjectionMode === 'simulink') {
+    if (lastTelemetry) {
+      handleTelemetryData(lastTelemetry);
+    }
+    return;
+  }
 
   // Re-generate waveforms and notify server
   generateWaveform(currentInjectedDisturbance);
@@ -584,15 +673,24 @@ async function syncDisturbanceWithServer(phase, dist) {
 }
 
 function selectDisturbance(distName) {
+  if (currentInjectionMode === 'simulink') {
+    setInjectionMode('simulation');
+  }
   currentInjectedDisturbance = distName;
 
-  // Update active button state
+  // Update active button state and aria-pressed
   CLASSES.concat(['Normal']).forEach(cls => {
     const btn = document.getElementById(`btn-${cls}`);
-    if (btn) btn.classList.remove('active');
+    if (btn) {
+      btn.classList.remove('active');
+      btn.setAttribute('aria-pressed', 'false');
+    }
   });
   const activeBtn = document.getElementById(`btn-${distName}`);
-  if (activeBtn) activeBtn.classList.add('active');
+  if (activeBtn) {
+    activeBtn.classList.add('active');
+    activeBtn.setAttribute('aria-pressed', 'true');
+  }
 
   // Re-generate signal & execute pipeline
   generateWaveform(distName);
@@ -601,24 +699,40 @@ function selectDisturbance(distName) {
 }
 
 function triggerDisturbanceInjection() {
+  if (currentInjectionMode === 'simulink') {
+    setInjectionMode('simulation');
+  }
   generateWaveform(currentInjectedDisturbance);
   runPipeline();
   syncDisturbanceWithServer(selectedPhase, currentInjectedDisturbance);
 }
 
-function setInjectionMode(mode) {
+function setInjectionMode(mode, notifyServer = true, isUserAction = true) {
+  if (isUserAction) userSelectedMode = true;
   currentInjectionMode = mode;
+  framesAtModeSwitch = null;
+  const featNote = document.getElementById('features-phase-note');
+  if (featNote) featNote.textContent = '';
+
   const simBtn = document.getElementById('mode-sim-btn');
   const datasetBtn = document.getElementById('mode-dataset-btn');
   const hwBtn = document.getElementById('mode-hw-btn');
   const simulinkBtn = document.getElementById('mode-simulink-btn');
   const simulinkCard = document.getElementById('simulink-status-card');
 
-  if (simBtn) simBtn.classList.toggle('active', mode === 'simulation');
-  if (datasetBtn) datasetBtn.classList.toggle('active', mode === 'dataset');
-  if (hwBtn) hwBtn.classList.toggle('active', mode === 'hardware');
+  const btnStates = [
+    [simBtn, mode === 'simulation'],
+    [datasetBtn, mode === 'dataset'],
+    [hwBtn, mode === 'hardware'],
+    [simulinkBtn, mode === 'simulink']
+  ];
+  btnStates.forEach(([btn, isActive]) => {
+    if (btn) {
+      btn.classList.toggle('active', isActive);
+      btn.setAttribute('aria-pressed', String(isActive));
+    }
+  });
   if (simulinkBtn) {
-    simulinkBtn.classList.toggle('active', mode === 'simulink');
     simulinkBtn.style.background = (mode === 'simulink') ? 'rgba(0, 255, 102, 0.15)' : 'transparent';
   }
   if (simulinkCard) simulinkCard.style.display = (mode === 'simulink') ? 'block' : 'none';
@@ -628,33 +742,45 @@ function setInjectionMode(mode) {
   if (statusModeText) statusModeText.textContent = `MODE: ${modeLabel}`;
 
   // Sync acquisition source on backend server
-  if (mode === 'hardware') {
-    fetch('/api/adapter/source', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ source: 'mock_hardware' })
-    }).catch(() => {});
-  } else if (mode === 'simulation') {
-    fetch('/api/adapter/source', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ source: 'simulation' })
-    }).catch(() => {});
-  } else if (mode === 'simulink') {
-    fetch('/api/adapter/source', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ source: 'simulink' })
-    }).catch(() => {});
+  if (notifyServer) {
+    if (mode === 'hardware') {
+      fetch('/api/adapter/source', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ source: 'mock_hardware' })
+      }).catch(() => {});
+    } else if (mode === 'simulation') {
+      fetch('/api/adapter/source', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ source: 'simulation' })
+      }).catch(() => {});
+    } else if (mode === 'simulink') {
+      fetch('/api/adapter/source', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ source: 'simulink' })
+      }).catch(() => {});
+    }
   }
 
-  if (mode !== 'simulink') {
+  if (mode === 'simulink') {
+    if (lastTelemetry && hasServerFrames(lastTelemetry)) {
+      handleTelemetryData(lastTelemetry);
+    } else {
+      showWaitingForSimulink();
+    }
+  } else {
+    latestTelemetrySpectrum = null;
     generateWaveform(currentInjectedDisturbance);
     runPipeline();
   }
 }
 
 function onModifierChange() {
+  if (currentInjectionMode === 'simulink') {
+    setInjectionMode('simulation');
+  }
   ampModifier = parseFloat(document.getElementById('slider-amp').value);
   noiseLevelPercent = parseFloat(document.getElementById('slider-noise').value);
 
@@ -696,12 +822,20 @@ function initOscilloscopeCanvas() {
   ctx = canvas.getContext('2d');
   resizeCanvas();
   window.addEventListener('resize', resizeCanvas);
+  if (typeof ResizeObserver !== 'undefined' && canvas.parentElement) {
+    const observer = new ResizeObserver(() => requestAnimationFrame(resizeCanvas));
+    observer.observe(canvas.parentElement);
+  }
 }
 
 function resizeCanvas() {
-  if (!canvas) return;
-  canvas.width = canvas.parentElement.clientWidth;
-  canvas.height = canvas.parentElement.clientHeight;
+  if (!canvas || !canvas.parentElement) return;
+  const w = canvas.parentElement.clientWidth;
+  const h = canvas.parentElement.clientHeight;
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w;
+    canvas.height = h;
+  }
 }
 
 function startAnimationLoop() {
@@ -888,37 +1022,132 @@ function toggleScanlines() {
   document.getElementById('btn-scanlines').textContent = isVis ? 'CRT GRID: OFF' : 'CRT GRID: ON';
 }
 
+function fmtNum(val, digits, fallback = '--') {
+  return (typeof val === 'number' && Number.isFinite(val)) ? val.toFixed(digits) : fallback;
+}
+
+function hasServerFrames(telem) {
+  if (!telem) return false;
+  if (currentInjectionMode === 'simulink') {
+    return telem.source_type === 'simulink' && telem.frames_processed > 0;
+  }
+  if (currentInjectionMode === 'hardware') {
+    if (typeof telem.frames_processed !== 'number') return false;
+    if (framesAtModeSwitch === null || telem.frames_processed < framesAtModeSwitch) {
+      framesAtModeSwitch = telem.frames_processed;
+    }
+    return telem.frames_processed > framesAtModeSwitch;
+  }
+  return false;
+}
+
+function showWaitingForSimulink() {
+  const simStatus = document.getElementById('simulink-stream-status');
+  const simChunks = document.getElementById('simulink-chunks-count');
+  const simTs = document.getElementById('simulink-last-ts');
+  if (simStatus) {
+    simStatus.textContent = 'WAITING FOR MATLAB';
+    simStatus.style.color = 'var(--crt-amber)';
+  }
+  if (simChunks) simChunks.textContent = '0';
+  if (simTs) simTs.textContent = '--';
+
+  const injElem = document.getElementById('val-injected-name');
+  const predElem = document.getElementById('val-predicted-name');
+  const domainNote = document.getElementById('val-domain-note');
+  const banner = document.getElementById('val-result-banner');
+
+  if (injElem) injElem.textContent = 'NO DATA YET';
+  if (predElem) {
+    predElem.textContent = 'NO DATA YET';
+    predElem.style.borderColor = '';
+    predElem.style.color = '';
+  }
+  if (domainNote) {
+    domainNote.hidden = true;
+    domainNote.textContent = '';
+  }
+  if (banner) {
+    banner.className = 'result-banner waiting';
+    banner.textContent = 'WAITING FOR SIMULINK FRAMES';
+  }
+
+  const lblConf = document.getElementById('lbl-confidence');
+  const barFill = document.getElementById('bar-confidence-fill');
+  if (lblConf) lblConf.textContent = '--';
+  if (barFill) barFill.style.width = '0%';
+
+  CLASSES.forEach(cls => {
+    const pbar = document.getElementById(`pbar-${cls}`);
+    const pval = document.getElementById(`pval-${cls}`);
+    if (pbar) pbar.style.width = '0%';
+    if (pval) pval.textContent = '--';
+  });
+
+  ['l1', 'l2', 'l3'].forEach(p => {
+    const rmsEl = document.getElementById(`bus-${p}-rms`);
+    const thdEl = document.getElementById(`bus-${p}-thd`);
+    if (rmsEl) rmsEl.textContent = '-- pu';
+    if (thdEl) thdEl.textContent = '-- THD';
+  });
+
+  const statusBadge = document.getElementById('bus-system-status');
+  if (statusBadge) {
+    statusBadge.textContent = 'WAITING';
+    statusBadge.style.background = '#30363d';
+  }
+
+  ['feat-rms', 'feat-peak', 'feat-crest', 'feat-thd', 'feat-duration', 'feat-domfreq', 'feat-sysfreq', 'feat-snr'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = '--';
+  });
+
+  const scopeTitle = document.getElementById('scope-title-label');
+  if (scopeTitle) scopeTitle.textContent = '2. LABORATORY OSCILLOSCOPE (60 Hz SIMULINK, WAITING)';
+
+  waveformL1.fill(0);
+  waveformL2.fill(0);
+  waveformL3.fill(0);
+  currentWaveform.fill(0);
+}
+
 // Update telemetry UI indicators
 function handleTelemetryData(telem) {
   if (!telem) return;
-  const statusBadge = document.getElementById('bus-system-status');
-  if (statusBadge && telem.status) {
-    const isAnomaly = (telem.status === 'ANOMALY');
-    statusBadge.textContent = isAnomaly ? '⚠ DISTURBANCE DETECTED' : 'SYSTEM NORMAL';
-    statusBadge.style.background = isAnomaly ? '#d73a49' : '#1f6feb';
-  }
+  lastTelemetry = telem;
+
+  // Always update total events, lamp-mode, status-mode-text
   if (telem.total_events !== undefined) {
     const countEl = document.getElementById('bus-total-events');
     if (countEl) countEl.textContent = telem.total_events;
   }
-  if (telem.spectrum && telem.spectrum.freqs) {
-    latestTelemetrySpectrum = telem.spectrum;
+  if (telem.hardware_state) {
+    const lampEl = document.getElementById('lamp-mode');
+    if (lampEl) {
+      lampEl.className = (telem.hardware_state === 'ACQUIRING' || telem.hardware_state === 'CONNECTED') ? 'lamp-led green' : 'lamp-led amber';
+    }
   }
   if (telem.source_type) {
     const modeEl = document.getElementById('status-mode-text');
     if (modeEl) modeEl.textContent = `MODE: ${telem.source_type.toUpperCase()}`;
+  }
+
+  if (!hasServerFrames(telem)) {
+    latestTelemetrySpectrum = null;
+    if (currentInjectionMode === 'simulink') {
+      showWaitingForSimulink();
+    }
+    return;
+  }
+
+  if (telem.spectrum && telem.spectrum.freqs) {
+    latestTelemetrySpectrum = telem.spectrum;
   }
   if (telem.nominal_frequency) {
     const scopeTitle = document.getElementById('scope-title-label');
     if (scopeTitle) {
       const devStr = telem.device_id ? ` [${telem.device_id}]` : '';
       scopeTitle.textContent = `2. LABORATORY OSCILLOSCOPE (${telem.nominal_frequency.toFixed(0)} Hz AC SIGNAL${devStr})`;
-    }
-  }
-  if (telem.hardware_state) {
-    const lampEl = document.getElementById('lamp-mode');
-    if (lampEl) {
-      lampEl.className = (telem.hardware_state === 'ACQUIRING' || telem.hardware_state === 'CONNECTED') ? 'lamp-led green' : 'lamp-led amber';
     }
   }
   if (telem.waveforms) {
@@ -942,9 +1171,189 @@ function handleTelemetryData(telem) {
         }
       }
     });
+  }
 
-    // Update bottom feature matrix from primary phase (L1)
-    const p1 = telem.phases.L1;
+  if (currentInjectionMode === 'simulink') {
+    const phaseKey = (selectedPhase === 'ALL') ? 'L1' : selectedPhase;
+    const p = (telem.phases && telem.phases[phaseKey]) ? telem.phases[phaseKey] : {};
+
+    const injElem = document.getElementById('val-injected-name');
+    if (injElem) {
+      injElem.textContent = (selectedPhase === 'ALL') ? 'SIMULINK BUS 5 (SHOWING L1)' : 'SIMULINK BUS 5';
+    }
+    const featNote = document.getElementById('features-phase-note');
+    if (featNote) {
+      featNote.textContent = (selectedPhase === 'ALL') ? '(L1 SHOWN FOR ALL 3-PHASE)' : '';
+    }
+
+    const predLabel = p.raw_model_prediction || p.classification;
+    const predElem = document.getElementById('val-predicted-name');
+    if (predElem && predLabel) {
+      predElem.textContent = predLabel.toUpperCase();
+      const pColor = DISTURBANCE_COLORS[predLabel] || '#00ff66';
+      predElem.style.borderColor = pColor;
+      predElem.style.color = pColor;
+    }
+
+    const domainNote = document.getElementById('val-domain-note');
+    if (domainNote) {
+      if (p.domain_status === 'MODEL_DOMAIN_MISMATCH') {
+        domainNote.textContent = 'This model was trained on 50 Hz signals, so its label is not reliable at 60 Hz. Use the grid check below.';
+        domainNote.hidden = false;
+      } else {
+        domainNote.hidden = true;
+        domainNote.textContent = '';
+      }
+    }
+
+    if (typeof p.confidence === 'number' && Number.isFinite(p.confidence)) {
+      const confPct = (p.confidence * 100.0).toFixed(1);
+      const lblConf = document.getElementById('lbl-confidence');
+      const barFill = document.getElementById('bar-confidence-fill');
+      if (lblConf) lblConf.textContent = `${confPct}%`;
+      if (barFill) barFill.style.width = `${confPct}%`;
+    } else {
+      const lblConf = document.getElementById('lbl-confidence');
+      const barFill = document.getElementById('bar-confidence-fill');
+      if (lblConf) lblConf.textContent = '--';
+      if (barFill) barFill.style.width = '0%';
+    }
+
+    // Probability list: predicted class gets p.confidence, every other class shows "--" with width 0
+    CLASSES.forEach(cls => {
+      const pbar = document.getElementById(`pbar-${cls}`);
+      const pval = document.getElementById(`pval-${cls}`);
+      const isPred = predLabel && cls.toLowerCase() === predLabel.toLowerCase() && typeof p.confidence === 'number' && Number.isFinite(p.confidence);
+      const pct = isPred ? (p.confidence * 100.0).toFixed(1) : null;
+      if (pbar) pbar.style.width = isPred ? `${pct}%` : '0%';
+      if (pval) pval.textContent = isPred ? `${pct}%` : '--';
+    });
+
+    // Physical check banner & bus-system-status
+    const disturbedPhases = ['L1', 'L2', 'L3'].filter(k => {
+      const ph = telem.phases && telem.phases[k];
+      return ph && ph.physical_status && ph.physical_status !== 'NORMAL';
+    });
+    const anyDisturbed = disturbedPhases.length > 0;
+
+    const banner = document.getElementById('val-result-banner');
+    if (banner) {
+      if (!anyDisturbed) {
+        banner.className = 'result-banner match';
+        banner.textContent = 'GRID CHECK: NORMAL';
+      } else {
+        banner.className = 'result-banner mismatch';
+        banner.textContent = `GRID CHECK: DISTURBED ON ${disturbedPhases.join(', ')}`;
+      }
+    }
+
+    const statusBadge = document.getElementById('bus-system-status');
+    if (statusBadge) {
+      const isAnomaly = (telem.status === 'ANOMALY') || anyDisturbed;
+      statusBadge.textContent = isAnomaly ? 'DISTURBANCE DETECTED' : 'SYSTEM NORMAL';
+      statusBadge.style.background = isAnomaly ? '#d73a49' : '#1f6feb';
+    }
+
+    // Feature matrix from selected phase p; feat-duration and feat-snr show "--"
+    const featRms = document.getElementById('feat-rms');
+    const featPeak = document.getElementById('feat-peak');
+    const featCrest = document.getElementById('feat-crest');
+    const featThd = document.getElementById('feat-thd');
+    const featDur = document.getElementById('feat-duration');
+    const featDom = document.getElementById('feat-domfreq');
+    const featSys = document.getElementById('feat-sysfreq');
+    const featSnr = document.getElementById('feat-snr');
+    if (featRms) featRms.textContent = fmtNum(p.rms_voltage, 3);
+    if (featPeak) featPeak.textContent = fmtNum(p.peak_voltage, 3);
+    if (featCrest) featCrest.textContent = fmtNum(p.crest_factor, 3);
+    if (featThd) featThd.textContent = fmtNum(p.thd, 2);
+    if (featDur) featDur.textContent = '--';
+    if (featDom) featDom.textContent = fmtNum(p.frequency, 1);
+    if (featSys) featSys.textContent = fmtNum(p.frequency, 2);
+    if (featSnr) featSnr.textContent = '--';
+
+    // Simulink stream status card
+    const simStatus = document.getElementById('simulink-stream-status');
+    const simChunks = document.getElementById('simulink-chunks-count');
+    const simTs = document.getElementById('simulink-last-ts');
+    if (simStatus) {
+      const isFresh = Boolean(telem.timestamp && ((Date.now() / 1000) - telem.timestamp) < 10);
+      simStatus.textContent = isFresh ? 'RECEIVING FRAMES' : 'STOPPED';
+      simStatus.style.color = isFresh ? '#00ff66' : 'var(--crt-amber)';
+    }
+    if (simChunks && telem.frames_processed !== undefined) {
+      simChunks.textContent = telem.frames_processed;
+    }
+    if (simTs && telem.timestamp) {
+      simTs.textContent = new Date(telem.timestamp * 1000).toLocaleTimeString();
+    }
+
+    // Add live stream entry to Terminal Log if new frame arrived (using textContent, no innerHTML)
+    if (telem.frames_processed !== undefined && telem.frames_processed !== lastLoggedSimulinkFrame) {
+      lastLoggedSimulinkFrame = telem.frames_processed;
+      const logContainer = document.getElementById('terminal-log-container');
+      if (logContainer) {
+        const timeStr = telem.timestamp ? new Date(telem.timestamp * 1000).toLocaleTimeString() : '--';
+        const rmsStr = (typeof p.rms_voltage === 'number' && Number.isFinite(p.rms_voltage)) ? `${p.rms_voltage.toFixed(3)} pu` : '--';
+        const thdStr = (typeof p.thd === 'number' && Number.isFinite(p.thd)) ? `${p.thd.toFixed(2)}%` : '--';
+        const freqStr = (typeof telem.nominal_frequency === 'number' && Number.isFinite(telem.nominal_frequency)) ? `${telem.nominal_frequency.toFixed(1)} Hz` : '--';
+        const labelStr = predLabel ? predLabel.toUpperCase() : '--';
+        const checkStr = anyDisturbed ? 'GRID CHECK: DISTURBED' : 'GRID CHECK: NORMAL';
+
+        const line = document.createElement('div');
+        line.className = 'terminal-line';
+
+        const spanTime = document.createElement('span');
+        spanTime.className = 'terminal-time';
+        spanTime.textContent = `[${timeStr}]`;
+
+        const spanMode = document.createElement('span');
+        spanMode.className = 'terminal-mode';
+        spanMode.style.color = '#00ff66';
+        spanMode.style.fontWeight = '700';
+        spanMode.textContent = 'SIMULINK';
+
+        const spanNode = document.createElement('span');
+        spanNode.textContent = `NODE: BUS 5 (${phaseKey})`;
+
+        const spanRms = document.createElement('span');
+        spanRms.textContent = `V_RMS: ${rmsStr}`;
+
+        const spanThd = document.createElement('span');
+        spanThd.textContent = `THD: ${thdStr}`;
+
+        const spanFreq = document.createElement('span');
+        spanFreq.textContent = `FREQ: ${freqStr}`;
+
+        const spanPred = document.createElement('span');
+        spanPred.className = 'terminal-pred';
+        spanPred.textContent = `LABEL: ${labelStr}`;
+
+        const spanCheck = document.createElement('span');
+        spanCheck.className = anyDisturbed ? 'terminal-fail' : 'terminal-pass';
+        spanCheck.textContent = `${checkStr} (#${telem.frames_processed})`;
+
+        line.append(spanTime, spanMode, spanNode, spanRms, spanThd, spanFreq, spanPred, spanCheck);
+        logContainer.prepend(line);
+        while (logContainer.children.length > 50) {
+          logContainer.removeChild(logContainer.lastChild);
+        }
+      }
+    }
+  } else {
+    // Hardware mode with server frames
+    const statusBadge = document.getElementById('bus-system-status');
+    if (statusBadge && telem.status) {
+      const isAnomaly = (telem.status === 'ANOMALY');
+      statusBadge.textContent = isAnomaly ? 'DISTURBANCE DETECTED' : 'SYSTEM NORMAL';
+      statusBadge.style.background = isAnomaly ? '#d73a49' : '#1f6feb';
+    }
+    const domainNote = document.getElementById('val-domain-note');
+    if (domainNote) {
+      domainNote.hidden = true;
+      domainNote.textContent = '';
+    }
+    const p1 = telem.phases ? telem.phases.L1 : null;
     if (p1) {
       const featRms = document.getElementById('feat-rms');
       const featPeak = document.getElementById('feat-peak');
@@ -959,20 +1368,13 @@ function handleTelemetryData(telem) {
       if (featDom && p1.frequency !== undefined) featDom.textContent = p1.frequency.toFixed(1);
       if (featSys && p1.frequency !== undefined) featSys.textContent = p1.frequency.toFixed(2);
 
-      // Update ML prediction badge
       if (p1.classification) {
         const predElem = document.getElementById('val-predicted-name');
         if (predElem) {
-          if (telem.source_type === 'simulink' && p1.domain_status === 'MODEL_DOMAIN_MISMATCH') {
-            predElem.textContent = 'NORMAL (GRID 60Hz)';
-            predElem.style.borderColor = '#00ff66';
-            predElem.style.color = '#00ff66';
-          } else {
-            predElem.textContent = p1.classification.toUpperCase();
-            const pColor = DISTURBANCE_COLORS[p1.classification] || '#00ff66';
-            predElem.style.borderColor = pColor;
-            predElem.style.color = pColor;
-          }
+          predElem.textContent = p1.classification.toUpperCase();
+          const pColor = DISTURBANCE_COLORS[p1.classification] || '#00ff66';
+          predElem.style.borderColor = pColor;
+          predElem.style.color = pColor;
         }
       }
       if (p1.confidence !== undefined) {
@@ -981,66 +1383,6 @@ function handleTelemetryData(telem) {
         const barFill = document.getElementById('bar-confidence-fill');
         if (lblConf) lblConf.textContent = `${confPct}%`;
         if (barFill) barFill.style.width = `${confPct}%`;
-      }
-    }
-  }
-
-  // Update Simulink Ingestion Status Card & Terminal Log
-  if (telem.source_type === 'simulink') {
-    const injElem = document.getElementById('val-injected-name');
-    if (injElem) injElem.textContent = 'SIMULINK BUS 5';
-
-    const banner = document.getElementById('val-result-banner');
-    if (banner) {
-      banner.className = 'result-banner match';
-      banner.textContent = `✓ SIMULINK 60Hz STREAM ACTIVE [FRAMES: ${telem.frames_processed || 0}]`;
-    }
-
-    const simStatus = document.getElementById('simulink-stream-status');
-    const simChunks = document.getElementById('simulink-chunks-count');
-    const simTs = document.getElementById('simulink-last-ts');
-    if (simStatus) {
-      simStatus.textContent = '● STREAM ACTIVE (CAPTURING)';
-      simStatus.style.color = '#00ff66';
-    }
-    if (simChunks && telem.frames_processed !== undefined) {
-      simChunks.textContent = telem.frames_processed;
-    }
-    if (simTs && telem.timestamp) {
-      simTs.textContent = new Date(telem.timestamp * 1000).toLocaleTimeString();
-    }
-
-    // Set probability bars to 100% Normal for clean grid operation
-    CLASSES.forEach(cls => {
-      const pbar = document.getElementById(`pbar-${cls}`);
-      const pval = document.getElementById(`pval-${cls}`);
-      const isNormal = (cls === 'Normal');
-      if (pbar) pbar.style.width = isNormal ? '100%' : '0%';
-      if (pval) pval.textContent = isNormal ? '100.0%' : '0.0%';
-    });
-
-    // Add live stream entry to Terminal Log if new frame arrived
-    if (telem.frames_processed !== undefined && telem.frames_processed !== lastLoggedSimulinkFrame) {
-      lastLoggedSimulinkFrame = telem.frames_processed;
-      const logContainer = document.getElementById('terminal-log-container');
-      if (logContainer) {
-        const timeStr = new Date(telem.timestamp * 1000).toLocaleTimeString();
-        const p1 = (telem.phases && telem.phases.L1) ? telem.phases.L1 : {};
-        const line = document.createElement('div');
-        line.className = 'terminal-line';
-        line.innerHTML = `
-          <span class="terminal-time">[${timeStr}]</span>
-          <span class="terminal-mode" style="color: #00ff66; font-weight: 700;">SIMULINK</span>
-          <span>NODE: <strong class="terminal-inj" style="color: #58a6ff;">BUS 5</strong></span>
-          <span>V_RMS: <strong>${(p1.rms_voltage || 0.59).toFixed(3)} pu</strong></span>
-          <span>THD: <strong>${(p1.thd || 0.12).toFixed(2)}%</strong></span>
-          <span>FREQ: <strong>${(telem.nominal_frequency || 60.0).toFixed(1)} Hz</strong></span>
-          <span class="terminal-pass">✓ FRAME #${telem.frames_processed} CAPTURED</span>
-        `;
-        logContainer.prepend(line);
-        while (logContainer.children.length > 50) {
-          logContainer.removeChild(logContainer.lastChild);
-        }
       }
     }
   }
