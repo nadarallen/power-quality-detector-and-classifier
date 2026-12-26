@@ -108,7 +108,7 @@ Checked by `qa-reviewer` on 2026-12-25 (T-003). R1, R2 and R3 are confirmed, R4 
 
 - **R1 — no 400 for bad query values on `/api/events`.** The handler calls `int()` / `float()` on query values (server.py:153-156), so bad input raises inside the handler. `limit` has no bound, and a negative value means "no limit" (event_store.py:176).
 - **R2 — open write access.** There is no auth and CORS is `*`, yet several endpoints change state (`/api/adapter/source`, `/api/simulation/disturbance`, `/api/ingest*`). No body-size cap is applied (:252). Invalid JSON is silently treated as `{}` (:256-258).
-- **R3 — documentation drift.** LIVE_OPERATION.md documents `/api/telemetry/stream`, but the code serves `/api/stream/telemetry`. The weights route matches any path ending in `model_weights.json` (:236). `/api/health` hard-codes the `model` string (:141).
+- **R3 — documentation drift.** `docs/INTEGRATION_REGRESSION_REPORT.md:62` (historical) still documents `/api/telemetry/stream`, but the code serves `/api/stream/telemetry`. The weights route matches any path ending in `model_weights.json` (:236). `/api/health` hard-codes the `model` string (:141).
 - **R4 — PQEvent persistence drift.** `feature_version`, `model_version` and `is_active` are not persisted. The `phase` filter is a LIKE match on JSON (event_store.py:121), and `multi_phase_only` matches on a comma (:130).
 - **R5 — ingest semantics.**
   - `is_raw_adc: true` is ignored unless the active adapter is a `HardwareAdapter` (server.py:288).
