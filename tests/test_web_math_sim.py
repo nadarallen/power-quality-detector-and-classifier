@@ -51,3 +51,8 @@ def test_web_math_sim_classification_and_features():
     assert data["edge_cases"]["all_finite"], (
         f"Non-finite features detected: {data['edge_cases']['non_finite']}"
     )
+
+    for entry in data["freq_checks"]:
+        assert abs(entry["estimated"] - entry["freq"]) <= 0.05, (
+            f"Frequency estimate out of 0.05 Hz tolerance: {entry}"
+        )

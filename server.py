@@ -632,6 +632,8 @@ class PQDServerRequestHandler(SimpleHTTPRequestHandler):
                             )
                         ACTIVE_ADAPTER.device_id = device_id
                         SHARED_PIPELINE.device_id = device_id
+                        if SHARED_PIPELINE.ring_buffer is not None:
+                            SHARED_PIPELINE.ring_buffer.device_id = device_id
 
                         frame = ACTIVE_ADAPTER.ingest_chunk(
                             channels=validated_channels,

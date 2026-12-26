@@ -326,7 +326,7 @@ function extractFeaturesDSP(waveform) {
   if (crossings.length >= 2) {
     const span = crossings[crossings.length - 1] - crossings[0];
     if (span > 0) {
-      sysFreq = Math.round(span * 100.0) / (2.0 * span);
+      sysFreq = (crossings.length - 1) / (2.0 * span);
     }
   }
   let domFreq = 50.0;

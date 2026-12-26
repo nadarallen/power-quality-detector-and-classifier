@@ -144,10 +144,28 @@ for (const cfg of edgeConfigs) {
   }
 }
 
+// Pure sine frequency checks across 47, 50, 53, 60 Hz and 0, -120, +120 deg phases
+const freqChecks = [];
+for (const freq of [47, 50, 53, 60]) {
+  for (const phaseDeg of [0, -120, 120]) {
+    const phaseRad = (phaseDeg * Math.PI) / 180.0;
+    const wf = new Float32Array(1000);
+    for (let i = 0; i < 1000; i++) {
+      wf[i] = Math.sin(2.0 * Math.PI * freq * (i / 5000.0) + phaseRad);
+    }
+    const f = vm.runInContext(
+      `extractFeaturesDSP(new Float32Array(${JSON.stringify(Array.from(wf))}))`,
+      context
+    );
+    freqChecks.push({ freq, phase_deg: phaseDeg, estimated: f.system_freq });
+  }
+}
+
 process.stdout.write(
   JSON.stringify({
     counts,
     normal_features: normalFeatures,
     edge_cases: { all_finite: allFinite, non_finite: nonFiniteDetails },
+    freq_checks: freqChecks,
   }) + '\n'
 );
