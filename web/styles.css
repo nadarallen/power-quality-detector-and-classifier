@@ -548,14 +548,16 @@ input[type="range"]:focus-visible {
   transition: all 0.2s ease;
 }
 
-.result-banner.match {
+.result-banner.match,
+.result-banner.normal {
   background: rgba(0, 255, 102, 0.12);
   border: 2px solid var(--crt-green);
   color: var(--crt-green);
   box-shadow: 0 0 15px rgba(0, 255, 102, 0.2);
 }
 
-.result-banner.mismatch {
+.result-banner.mismatch,
+.result-banner.anomaly {
   background: rgba(255, 68, 68, 0.15);
   border: 2px solid var(--crt-rust);
   color: var(--crt-rust);
