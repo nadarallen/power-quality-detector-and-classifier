@@ -144,13 +144,173 @@ def set_active_source(source_name: str) -> None:
     SHARED_PIPELINE.last_frame_telemetry["spectrum"]["freqs"] = [h * f0 for h in range(1, 12)]
 
 
+MAX_POST_BYTES = 2 * 1024 * 1024  # 2 MiB
+LOOPBACK_BIND_HOSTS = frozenset({'127.0.0.1', 'localhost', '::1', '[::1]'})
+ALLOWED_HOST_HEADERS = frozenset({'localhost', '127.0.0.1', '[::1]'})
+VALID_PHASES = frozenset({'L1', 'L2', 'L3'})
+POST_ROUTES = frozenset({
+    '/api/predict',
+    '/api/ingest',
+    '/api/ingest/chunk',
+    '/api/ingest/simulink',
+    '/api/simulation/disturbance',
+    '/api/adapter/source',
+})
+
+
+def _is_loopback_bind_host() -> bool:
+    host = os.environ.get('PQD_BIND_HOST', '127.0.0.1').strip().lower()
+    return host in LOOPBACK_BIND_HOSTS
+
+
+def _reject_non_finite_json(token: str):
+    raise ValueError(f"Non-finite JSON constant: {token}")
+
+
+def _is_finite_number(val) -> bool:
+    return isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val)
+
+
+def _parse_int_param(query: dict, name: str, default: int, min_val: int, max_val: int) -> int:
+    raw = query.get(name, [None])[0]
+    if raw is None:
+        return default
+    try:
+        val = int(raw)
+    except ValueError:
+        raise ValueError(f"{name} must be an integer between {min_val} and {max_val}")
+    if val < min_val or val > max_val:
+        raise ValueError(f"{name} must be an integer between {min_val} and {max_val}")
+    return val
+
+
+def _parse_events_query(query: dict) -> dict:
+    event_class = query.get('event_class', [None])[0]
+    phase = query.get('phase', [None])[0]
+    if phase is not None and phase not in VALID_PHASES:
+        raise ValueError("phase must be one of L1, L2, L3")
+
+    limit = _parse_int_param(query, 'limit', 50, 1, 500)
+    offset = _parse_int_param(query, 'offset', 0, 0, 1_000_000)
+
+    def _parse_float_param(name: str):
+        raw = query.get(name, [None])[0]
+        if raw is None:
+            return None
+        try:
+            val = float(raw)
+        except ValueError:
+            raise ValueError(f"{name} must be a finite number")
+        if not math.isfinite(val):
+            raise ValueError(f"{name} must be a finite number")
+        return val
+
+    start_time_after = _parse_float_param('start_time_after')
+    end_time_before = _parse_float_param('end_time_before')
+
+    mp_str = query.get('multi_phase_only', [None])[0]
+    if mp_str is None:
+        multi_phase_only = None
+    elif mp_str == 'true':
+        multi_phase_only = True
+    elif mp_str == 'false':
+        multi_phase_only = False
+    else:
+        raise ValueError("multi_phase_only must be 'true' or 'false'")
+
+    return {
+        'event_class': event_class,
+        'phase': phase,
+        'limit': limit,
+        'offset': offset,
+        'start_time_after': start_time_after,
+        'end_time_before': end_time_before,
+        'multi_phase_only': multi_phase_only,
+    }
+
+
 class PQDServerRequestHandler(SimpleHTTPRequestHandler):
+    timeout = 15
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=os.path.join(BASE_DIR, 'web'), **kwargs)
 
+    def _check_host(self) -> bool:
+        if not _is_loopback_bind_host():
+            return True
+        host_header = (self.headers.get('Host') or '').strip().lower()
+        if host_header.startswith('['):
+            host_part = host_header[:host_header.index(']') + 1] if ']' in host_header else host_header
+        else:
+            host_part = host_header.split(':', 1)[0]
+        if host_part not in ALLOWED_HOST_HEADERS:
+            self.close_connection = True
+            self._send_json({'error': 'Forbidden Host header'}, status=403)
+            return False
+        return True
+
+    def _read_json_post_body(self, path: str):
+        if path not in POST_ROUTES:
+            self.close_connection = True
+            self._send_json({'error': 'Endpoint not found'}, status=404)
+            return None
+
+        raw_len = self.headers.get('Content-Length')
+        if raw_len is None:
+            self.close_connection = True
+            self._send_json({'error': 'Content-Length header is required'}, status=411)
+            return None
+        try:
+            content_length = int(raw_len.strip())
+        except ValueError:
+            self.close_connection = True
+            self._send_json({'error': 'Invalid Content-Length'}, status=400)
+            return None
+        if content_length < 0:
+            self.close_connection = True
+            self._send_json({'error': 'Invalid Content-Length'}, status=400)
+            return None
+        if content_length > MAX_POST_BYTES:
+            self.close_connection = True
+            self._send_json({'error': 'Payload too large (max 2 MiB)'}, status=413)
+            return None
+
+        ctype = (self.headers.get('Content-Type') or '').split(';', 1)[0].strip().lower()
+        if ctype != 'application/json':
+            self.close_connection = True
+            self._send_json({'error': 'Content-Type must be application/json'}, status=415)
+            return None
+
+        body = self.rfile.read(content_length)
+        if len(body) != content_length:
+            self.close_connection = True
+            self._send_json({'error': 'Incomplete request body'}, status=400)
+            return None
+
+        try:
+            data = json.loads(body.decode('utf-8'), parse_constant=_reject_non_finite_json)
+        except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
+            self._send_json({'error': 'Invalid UTF-8 JSON body'}, status=400)
+            return None
+
+        if not isinstance(data, dict):
+            self._send_json({'error': 'Payload must be a JSON object'}, status=400)
+            return None
+
+        return data
+
     def do_GET(self):
+        if not self._check_host():
+            return
         parsed = urlparse(self.path)
         query = parse_qs(parsed.query)
+        try:
+            self._handle_get(parsed, query)
+        except Exception as exc:
+            self.log_error("Unexpected error in GET %s: %s", self.path, exc)
+            self._send_json({'error': 'Internal server error'}, status=500)
+
+    def _handle_get(self, parsed, query):
 
         if parsed.path == '/api/classes':
             self._send_json({'classes': CLASSES, 'status': 'success'})
@@ -168,37 +328,34 @@ class PQDServerRequestHandler(SimpleHTTPRequestHandler):
                 'timestamp': time.time()
             })
         elif parsed.path == '/api/events':
-            event_class = query.get('event_class', [None])[0]
-            phase = query.get('phase', [None])[0]
-            limit = int(query.get('limit', [50])[0])
-            offset = int(query.get('offset', [0])[0])
-            start_time_after = float(query.get('start_time_after', [None])[0]) if query.get('start_time_after', [None])[0] is not None else None
-            end_time_before = float(query.get('end_time_before', [None])[0]) if query.get('end_time_before', [None])[0] is not None else None
-            mp_str = query.get('multi_phase_only', [None])[0]
-            multi_phase_only = True if mp_str == 'true' else (False if mp_str == 'false' else None)
+            try:
+                params = _parse_events_query(query)
+            except ValueError as e:
+                self._send_json({'error': str(e)}, status=400)
+                return
 
             events = SHARED_EVENT_STORE.query_events(
-                event_class=event_class,
-                phase=phase,
-                start_time_after=start_time_after,
-                end_time_before=end_time_before,
-                multi_phase_only=multi_phase_only,
-                limit=limit,
-                offset=offset
+                event_class=params['event_class'],
+                phase=params['phase'],
+                start_time_after=params['start_time_after'],
+                end_time_before=params['end_time_before'],
+                multi_phase_only=params['multi_phase_only'],
+                limit=params['limit'],
+                offset=params['offset'],
             )
             total = SHARED_EVENT_STORE.count_events(
-                event_class=event_class,
-                phase=phase,
-                start_time_after=start_time_after,
-                end_time_before=end_time_before,
-                multi_phase_only=multi_phase_only
+                event_class=params['event_class'],
+                phase=params['phase'],
+                start_time_after=params['start_time_after'],
+                end_time_before=params['end_time_before'],
+                multi_phase_only=params['multi_phase_only'],
             )
             self._send_json({
                 'events': events,
                 'count': len(events),
                 'total': total,
-                'limit': limit,
-                'offset': offset
+                'limit': params['limit'],
+                'offset': params['offset'],
             })
         elif parsed.path == '/api/events/stats':
             stats = SHARED_EVENT_STORE.get_event_stats()
@@ -207,14 +364,20 @@ class PQDServerRequestHandler(SimpleHTTPRequestHandler):
             telem = SHARED_PIPELINE.get_latest_telemetry()
             self._send_json(telem)
         elif parsed.path == '/api/stream/telemetry':
+            iterations = None
+            if 'iterations' in query:
+                try:
+                    iterations = _parse_int_param(query, 'iterations', 1, 1, 1000)
+                except ValueError as e:
+                    self._send_json({'error': str(e)}, status=400)
+                    return
+
             self.send_response(200)
             self.send_header('Content-Type', 'text/event-stream')
             self.send_header('Cache-Control', 'no-cache')
-            self.send_header('Connection', 'close' if 'iterations' in query else 'keep-alive')
-            self.send_header('Access-Control-Allow-Origin', '*')
+            self.send_header('Connection', 'close' if iterations is not None else 'keep-alive')
             self.end_headers()
-            if 'iterations' in query:
-                iterations = int(query.get('iterations', [1])[0])
+            if iterations is not None:
                 for _ in range(iterations):
                     telem = SHARED_PIPELINE.get_latest_telemetry()
                     msg = f"data: {json.dumps(telem)}\n\n"
@@ -247,7 +410,6 @@ class PQDServerRequestHandler(SimpleHTTPRequestHandler):
                 with open(WEIGHTS_32_JSON_PATH, 'rb') as f:
                     self.send_response(200)
                     self.send_header('Content-Type', 'application/json')
-                    self.send_header('Access-Control-Allow-Origin', '*')
                     self.end_headers()
                     self.wfile.write(f.read())
                 return
@@ -258,7 +420,6 @@ class PQDServerRequestHandler(SimpleHTTPRequestHandler):
                 with open(WEIGHTS_JSON_PATH, 'rb') as f:
                     self.send_response(200)
                     self.send_header('Content-Type', 'application/json')
-                    self.send_header('Access-Control-Allow-Origin', '*')
                     self.end_headers()
                     self.wfile.write(f.read())
                 return
@@ -268,22 +429,26 @@ class PQDServerRequestHandler(SimpleHTTPRequestHandler):
             super().do_GET()
 
     def do_POST(self):
+        if not self._check_host():
+            return
         parsed = urlparse(self.path)
-        content_length = int(self.headers.get('Content-Length', 0))
-        body = self.rfile.read(content_length)
-        
+        data = self._read_json_post_body(parsed.path)
+        if data is None:
+            return
         try:
-            data = json.loads(body.decode('utf-8'))
-        except Exception:
-            data = {}
+            self._handle_post(parsed, data)
+        except Exception as exc:
+            self.log_error("Unexpected error in POST %s: %s", self.path, exc)
+            self._send_json({'error': 'Internal server error'}, status=500)
 
+    def _handle_post(self, parsed, data):
         if parsed.path == '/api/predict':
-            features = data.get('features', [])
-            if len(features) == 8:
-                res = run_python_ml_inference(features)
-                self._send_json(res)
-            else:
-                self._send_json({'error': 'Invalid feature vector length (expected 8)'}, status=400)
+            features = data.get('features')
+            if not isinstance(features, list) or len(features) != 8 or not all(_is_finite_number(x) for x in features):
+                self._send_json({'error': 'features must be a list of 8 finite numbers'}, status=400)
+                return
+            res = run_python_ml_inference(features)
+            self._send_json(res)
         elif parsed.path == '/api/ingest':
             # Accepts a WaveformFrame JSON payload from remote edge/acquisition adapters
             try:
@@ -426,15 +591,23 @@ class PQDServerRequestHandler(SimpleHTTPRequestHandler):
     def _send_json(self, data, status=200):
         self.send_response(status)
         self.send_header('Content-Type', 'application/json')
-        self.send_header('Access-Control-Allow-Origin', '*')
         self.end_headers()
         self.wfile.write(json.dumps(data).encode('utf-8'))
 
+
 def run_server(port=8500):
-    server_address = ('', port)
+    bind_host = os.environ.get('PQD_BIND_HOST', '127.0.0.1').strip() or '127.0.0.1'
+    if bind_host.lower() not in LOOPBACK_BIND_HOSTS:
+        print(
+            f"[PQD Server] WARNING: Binding to non-loopback host '{bind_host}'. "
+            "Anyone on the network can read and change data!",
+            file=sys.stderr,
+        )
+    server_address = (bind_host, port)
     httpd = ThreadingHTTPServer(server_address, PQDServerRequestHandler)
+    display_host = 'localhost' if bind_host in LOOPBACK_BIND_HOSTS else bind_host
     print(f"\n========================================================")
-    print(f"  PQD RETRO LABORATORY SERVER ONLINE AT: http://localhost:{port}")
+    print(f"  PQD RETRO LABORATORY SERVER ONLINE AT: http://{display_host}:{port}")
     print(f"========================================================\n")
     try:
         httpd.serve_forever()

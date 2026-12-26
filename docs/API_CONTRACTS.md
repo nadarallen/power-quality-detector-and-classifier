@@ -2,22 +2,24 @@
 
 _Owner: architect, with changes approved by the coordinator. Extracted from the code on 2026-12-15 by a delegated read-only agent, at HEAD `393063c`. Line references point at that commit. The code is the source of truth until an ADR changes the contract. Updated 2026-12-26 from the T-003 review (`docs/progress/reviews/api-risks.md`), which has the current line numbers; the ones below are old._
 
-Base URL: `http://<host>:8500`. Responses are JSON unless noted. There is **no authentication**, and `Access-Control-Allow-Origin` is `*`.
+Base URL: `http://127.0.0.1:8500` (loopback by default; set `PQD_BIND_HOST` to expose on a network interface). Responses are JSON unless noted. There is **no authentication** and no `Access-Control-Allow-Origin` header. When bound to loopback, requests with a `Host` header other than `localhost`, `127.0.0.1`, or `[::1]` (any port) are rejected with `403`.
+
+All `POST` endpoints enforce (in order): `404` for unknown paths, `411` for missing `Content-Length`, `400` for non-numeric or negative `Content-Length`, `413` for payloads over 2 MiB, `415` if `Content-Type` is not `application/json`, and `400` for invalid UTF-8 JSON, non-finite numbers (`NaN`/`Infinity`/`-Infinity`), or non-object JSON values. Unexpected route errors return `500 {"error": "Internal server error"}` without tracebacks.
 
 ## HTTP endpoints
 | Method | Path | Params / body | Success response | Errors | Consumers |
 |---|---|---|---|---|---|
 | GET | `/api/classes` | — | `{classes: str[8], status: "success"}` (server.py:136) | — | none |
 | GET | `/api/health` | — | `{status, model, three_phase_engine, acquisition_source, hardware_state, sampling_rate: float, nominal_frequency: float, device_id, events_persisted: int, timestamp: float}` (:138) | — | tests |
-| GET | `/api/events` | All optional: `event_class: str`, `phase: L1\|L2\|L3`, `limit: int = 50`, `offset: int = 0`, `start_time_after: float`, `end_time_before: float`, `multi_phase_only: "true"\|"false"` (:150-158) | `{events: PQEvent[], count: int, total: int, limit: int, offset: int}` (:176) | None defined. Non-numeric values raise an uncaught error (see R1). | tests |
+| GET | `/api/events` | All optional: `event_class: str`, `phase: L1\|L2\|L3`, `limit: int (1..500, default 50)`, `offset: int (0..1000000, default 0)`, `start_time_after: finite float`, `end_time_before: finite float`, `multi_phase_only: "true"\|"false"` | `{events: PQEvent[], count: int, total: int, limit: int, offset: int}` | 400 `{"error": ...}` for any out-of-range or invalid parameter | tests |
 | GET | `/api/events/stats` | — | `{total_events: int, by_class: {cls: {count: int, avg_duration_ms: float}}, by_phase: {phase: int}}` (event_store.py:213) | — | web (app.js:942) |
 | GET | `/api/events/{id}` | path `event_id` | `PQEvent` | 404 `{error: "Event not found"}` | none |
 | GET | `/api/telemetry` | — | `Telemetry`. Before the first frame it holds placeholder phase values with `frames_processed: 0`. | — | web (app.js:949) |
-| GET | `/api/stream/telemetry` | `iterations: int` (optional) | SSE `data: <Telemetry>\n\n` every 0.5 s. With `iterations=N`, sends N messages 50 ms apart, then closes. (:189-217) | — | web (EventSource, app.js:918), tests |
+| GET | `/api/stream/telemetry` | `iterations: int (1..1000)` (optional) | SSE `data: <Telemetry>\n\n` every 0.5 s. With `iterations=N`, sends N messages 50 ms apart, then closes. | 400 `{"error": ...}` if `iterations` is not an integer in 1..1000 | web (EventSource, app.js:918), tests |
 | GET | `/api/weights` (or any path ending `model_weights.json`) | — | `{classes, scaler_mean, scaler_scale, weights}` | 404 `{error: "Weights not found"}` | web (app.js:92) |
 | GET | `/api/weights/32` | — | contents of `model_weights_32.json` | 404 | tests |
 | GET | any other path | — | static file from `web/` | defaults of the standard library's `SimpleHTTPRequestHandler` | web |
-| POST | `/api/predict` | `{features: float[8]}` in the order rms_voltage, peak_voltage, crest_factor, thd, duration, dominant_freq, system_freq, snr | `{predicted_class, confidence: float, probabilities: {cls: float}, features_used: float[], is_uncertain: bool}`. `is_uncertain` is true when confidence < 0.60. (:88-94) | 400 if the array length is not 8 | none |
+| POST | `/api/predict` | `{features: finite float[8]}` (booleans rejected) in the order rms_voltage, peak_voltage, crest_factor, thd, duration, dominant_freq, system_freq, snr | `{predicted_class, confidence: float, probabilities: {cls: float}, features_used: float[], is_uncertain: bool}`. `is_uncertain` is true when confidence < 0.60. | 400 if `features` is not a list of 8 finite numbers | none |
 | POST | `/api/ingest` | `WaveformFrame` JSON (`phases` required) | `{status: "success", frame_sequence: int, events_detected: int, event_ids: str[]}` (:272) | 400 `{error: "Failed to process waveform frame: …"}` | tests |
 | POST | `/api/ingest/chunk` | `channels: {L1, L2, L3: number[]}` (required, non-empty), `is_raw_adc: bool = false`, `timestamp_utc: float` (optional) | `{status: "success", samples_ingested: int, is_raw_adc_calibrated: bool, events_detected: int, event_ids: str[], telemetry: Telemetry}` (:302) | 400 if `channels` is missing, a channel is missing, or lengths do not match | tests |
 | POST | `/api/ingest/simulink` | `channels: {L1, L2, L3}` or `{Va, Vb, Vc}` (required), `current_channels`, `device_id: str`, `sequence_number: int`, `timestamp_utc: float`, `sampling_rate_hz: float = 5000`, `nominal_frequency_hz: float = 60` | `{status, source: "simulink", device_id, sequence_number, samples_ingested, nominal_frequency_hz, sampling_rate_hz, model_domain_status, events_detected, event_ids, telemetry}`. Switches the source to `simulink`. `/api/ingest/chunk` with `source: "simulink"` does the same. | 400 for bad channels, 500 otherwise | MATLAB (`integration/matlab/`, `IEEE_9bus/`), tests |
@@ -106,8 +108,9 @@ Defined in `pipeline/realtime_pipeline.py:108-121`.
 ## Known contract risks
 Checked by `qa-reviewer` on 2026-12-25 (T-003). R1, R2 and R3 are confirmed, R4 and R5 partly; five more defects (N1 to N5) are in the review. Fixes are task T-008.
 
-- **R1 — no 400 for bad query values on `/api/events`.** The handler calls `int()` / `float()` on query values (server.py:153-156), so bad input raises inside the handler. `limit` has no bound, and a negative value means "no limit" (event_store.py:176).
-- **R2 — open write access.** There is no auth and CORS is `*`, yet several endpoints change state (`/api/adapter/source`, `/api/simulation/disturbance`, `/api/ingest*`). No body-size cap is applied (:252). Invalid JSON is silently treated as `{}` (:256-258).
+- **R1 — fixed (T-008 part 1).** `/api/events` validates `limit` (1..500), `offset` (0..1,000,000), finite float time filters, `multi_phase_only` (`true`/`false`), and `phase` (`L1`/`L2`/`L3`), returning 400 on invalid values.
+- **R2 — fixed (T-008 part 1).** `server.py` binds `127.0.0.1` by default (override with `PQD_BIND_HOST`), enforces `Host` header on loopback, removes `Access-Control-Allow-Origin: *`, enforces 2 MiB max POST body, `Content-Type: application/json`, 15 s handler timeout, and returns 400/411/413/415 on malformed POSTs.
+- **N4 — fixed (T-008 part 1).** `POST /api/predict` requires an object body and `features` as a list of 8 finite numbers (excluding booleans); non-object bodies and non-finite JSON constants return 400.
 - **R3 — documentation drift.** `docs/INTEGRATION_REGRESSION_REPORT.md:62` (historical) still documents `/api/telemetry/stream`, but the code serves `/api/stream/telemetry`. The weights route matches any path ending in `model_weights.json` (:236). `/api/health` hard-codes the `model` string (:141).
 - **R4 — PQEvent persistence drift.** `feature_version`, `model_version` and `is_active` are not persisted. The `phase` filter is a LIKE match on JSON (event_store.py:121), and `multi_phase_only` matches on a comma (:130).
 - **R5 — ingest semantics.**
