@@ -21,7 +21,7 @@ _Owner: coordinator. Read this first in every new session. Keep it short: detail
 | T-006 | Measure on-device ESP32 inference latency (NFR-3) | backend-dev | firmware/ | blocked (hardware) | — |
 | T-007 | Physical validation protocol, Phase 6 (NFR-8, FR-15) | backend-dev + qa-reviewer | validation/ | blocked (hardware) | — |
 | T-008 | Fix the API defects from T-003 (network exposure, input checks, false calibration flag) | backend-dev | server.py, pipeline/, storage/, tests/ | pending user approval | fix order in the review |
-| T-009 | Web page: fit small screens, show only measured results | frontend-dev | web/ | review | `web/` on this branch |
+| T-009 | Web page: fit small screens, show only measured results | frontend-dev | web/ | done | `web/` on this branch |
 | T-010 | Let the live server use the 60 Hz Phase 4C model for 60 Hz frames | architect, backend-dev | dsp/phase_processor.py | todo | needs an ADR |
 
 Status values: todo · in progress · review · done · blocked · pending user approval.

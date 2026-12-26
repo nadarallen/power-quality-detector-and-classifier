@@ -764,11 +764,11 @@ function setInjectionMode(mode, notifyServer = true, isUserAction = true) {
     }
   }
 
-  if (mode === 'simulink') {
+  if (mode === 'simulink' || mode === 'hardware') {
     if (lastTelemetry && hasServerFrames(lastTelemetry)) {
       handleTelemetryData(lastTelemetry);
     } else {
-      showWaitingForSimulink();
+      showWaitingForData(mode === 'hardware' ? 'HARDWARE' : 'SIMULINK');
     }
   } else {
     latestTelemetrySpectrum = null;
@@ -1033,6 +1033,9 @@ function hasServerFrames(telem) {
   }
   if (currentInjectionMode === 'hardware') {
     if (typeof telem.frames_processed !== 'number') return false;
+    if (typeof telem.timestamp === 'number' && (Date.now() / 1000 - telem.timestamp) > 10) {
+      return false;
+    }
     if (framesAtModeSwitch === null || telem.frames_processed < framesAtModeSwitch) {
       framesAtModeSwitch = telem.frames_processed;
     }
@@ -1041,16 +1044,18 @@ function hasServerFrames(telem) {
   return false;
 }
 
-function showWaitingForSimulink() {
-  const simStatus = document.getElementById('simulink-stream-status');
-  const simChunks = document.getElementById('simulink-chunks-count');
-  const simTs = document.getElementById('simulink-last-ts');
-  if (simStatus) {
-    simStatus.textContent = 'WAITING FOR MATLAB';
-    simStatus.style.color = 'var(--crt-amber)';
+function showWaitingForData(sourceName) {
+  if (sourceName === 'SIMULINK') {
+    const simStatus = document.getElementById('simulink-stream-status');
+    const simChunks = document.getElementById('simulink-chunks-count');
+    const simTs = document.getElementById('simulink-last-ts');
+    if (simStatus) {
+      simStatus.textContent = 'WAITING FOR MATLAB';
+      simStatus.style.color = 'var(--crt-amber)';
+    }
+    if (simChunks) simChunks.textContent = '0';
+    if (simTs) simTs.textContent = '--';
   }
-  if (simChunks) simChunks.textContent = '0';
-  if (simTs) simTs.textContent = '--';
 
   const injElem = document.getElementById('val-injected-name');
   const predElem = document.getElementById('val-predicted-name');
@@ -1069,7 +1074,7 @@ function showWaitingForSimulink() {
   }
   if (banner) {
     banner.className = 'result-banner waiting';
-    banner.textContent = 'WAITING FOR SIMULINK FRAMES';
+    banner.textContent = `WAITING FOR ${sourceName} FRAMES`;
   }
 
   const lblConf = document.getElementById('lbl-confidence');
@@ -1103,7 +1108,7 @@ function showWaitingForSimulink() {
   });
 
   const scopeTitle = document.getElementById('scope-title-label');
-  if (scopeTitle) scopeTitle.textContent = '2. LABORATORY OSCILLOSCOPE (60 Hz SIMULINK, WAITING)';
+  if (scopeTitle) scopeTitle.textContent = `2. LABORATORY OSCILLOSCOPE (${sourceName}, WAITING)`;
 
   waveformL1.fill(0);
   waveformL2.fill(0);
@@ -1129,13 +1134,16 @@ function handleTelemetryData(telem) {
   }
   if (telem.source_type) {
     const modeEl = document.getElementById('status-mode-text');
-    if (modeEl) modeEl.textContent = `MODE: ${telem.source_type.toUpperCase()}`;
+    if (modeEl) {
+      const hwState = telem.hardware_state ? ` (${telem.hardware_state})` : '';
+      modeEl.textContent = `MODE: ${telem.source_type.toUpperCase()}${hwState}`;
+    }
   }
 
   if (!hasServerFrames(telem)) {
     latestTelemetrySpectrum = null;
-    if (currentInjectionMode === 'simulink') {
-      showWaitingForSimulink();
+    if (currentInjectionMode === 'simulink' || currentInjectionMode === 'hardware') {
+      showWaitingForData(currentInjectionMode === 'hardware' ? 'HARDWARE' : 'SIMULINK');
     }
     return;
   }
@@ -1163,11 +1171,13 @@ function handleTelemetryData(telem) {
       if (pData) {
         const rmsEl = document.getElementById(`bus-${phaseKey.toLowerCase()}-rms`);
         const thdEl = document.getElementById(`bus-${phaseKey.toLowerCase()}-thd`);
-        if (rmsEl && pData.rms_voltage !== undefined) {
-          rmsEl.textContent = `${pData.rms_voltage.toFixed(2)} pu`;
+        if (rmsEl) {
+          const rmsStr = fmtNum(pData.rms_voltage, 2);
+          rmsEl.textContent = rmsStr === '--' ? '-- pu' : `${rmsStr} pu`;
         }
-        if (thdEl && pData.thd !== undefined) {
-          thdEl.textContent = `${pData.thd.toFixed(1)}% THD`;
+        if (thdEl) {
+          const thdStr = fmtNum(pData.thd, 1);
+          thdEl.textContent = thdStr === '--' ? '-- THD' : `${thdStr}% THD`;
         }
       }
     });
@@ -1353,6 +1363,16 @@ function handleTelemetryData(telem) {
       domainNote.hidden = true;
       domainNote.textContent = '';
     }
+    const injElem = document.getElementById('val-injected-name');
+    if (injElem) {
+      injElem.textContent = telem.device_id ? `HARDWARE (${telem.device_id})` : 'HARDWARE LIVE';
+    }
+    const banner = document.getElementById('val-result-banner');
+    if (banner) {
+      const isAnomaly = (telem.status === 'ANOMALY');
+      banner.className = isAnomaly ? 'result-banner anomaly' : 'result-banner normal';
+      banner.textContent = isAnomaly ? 'DISTURBANCE DETECTED (HARDWARE)' : 'SYSTEM NORMAL (HARDWARE)';
+    }
     const p1 = telem.phases ? telem.phases.L1 : null;
     if (p1) {
       const featRms = document.getElementById('feat-rms');
@@ -1361,29 +1381,45 @@ function handleTelemetryData(telem) {
       const featThd = document.getElementById('feat-thd');
       const featDom = document.getElementById('feat-domfreq');
       const featSys = document.getElementById('feat-sysfreq');
-      if (featRms && p1.rms_voltage !== undefined) featRms.textContent = p1.rms_voltage.toFixed(3);
-      if (featPeak && p1.peak_voltage !== undefined) featPeak.textContent = p1.peak_voltage.toFixed(3);
-      if (featCrest && p1.crest_factor !== undefined) featCrest.textContent = p1.crest_factor.toFixed(3);
-      if (featThd && p1.thd !== undefined) featThd.textContent = p1.thd.toFixed(2);
-      if (featDom && p1.frequency !== undefined) featDom.textContent = p1.frequency.toFixed(1);
-      if (featSys && p1.frequency !== undefined) featSys.textContent = p1.frequency.toFixed(2);
+      const featDur = document.getElementById('feat-duration');
+      const featSnr = document.getElementById('feat-snr');
+      if (featRms) featRms.textContent = fmtNum(p1.rms_voltage, 3);
+      if (featPeak) featPeak.textContent = fmtNum(p1.peak_voltage, 3);
+      if (featCrest) featCrest.textContent = fmtNum(p1.crest_factor, 3);
+      if (featThd) featThd.textContent = fmtNum(p1.thd, 2);
+      if (featDom) featDom.textContent = fmtNum(p1.frequency, 1);
+      if (featSys) featSys.textContent = fmtNum(p1.frequency, 2);
+      if (featDur) featDur.textContent = fmtNum(p1.duration, 1);
+      if (featSnr) featSnr.textContent = fmtNum(p1.snr, 1);
 
-      if (p1.classification) {
-        const predElem = document.getElementById('val-predicted-name');
-        if (predElem) {
+      const predElem = document.getElementById('val-predicted-name');
+      if (predElem) {
+        if (p1.classification) {
           predElem.textContent = p1.classification.toUpperCase();
           const pColor = DISTURBANCE_COLORS[p1.classification] || '#00ff66';
           predElem.style.borderColor = pColor;
           predElem.style.color = pColor;
+        } else {
+          predElem.textContent = '--';
+          predElem.style.borderColor = '';
+          predElem.style.color = '';
         }
       }
-      if (p1.confidence !== undefined) {
-        const confPct = (p1.confidence * 100.0).toFixed(1);
-        const lblConf = document.getElementById('lbl-confidence');
-        const barFill = document.getElementById('bar-confidence-fill');
-        if (lblConf) lblConf.textContent = `${confPct}%`;
-        if (barFill) barFill.style.width = `${confPct}%`;
-      }
+      const confStr = (typeof p1.confidence === 'number' && Number.isFinite(p1.confidence)) ? fmtNum(p1.confidence * 100.0, 1) : '--';
+      const lblConf = document.getElementById('lbl-confidence');
+      const barFill = document.getElementById('bar-confidence-fill');
+      if (lblConf) lblConf.textContent = confStr === '--' ? '--' : `${confStr}%`;
+      if (barFill) barFill.style.width = confStr === '--' ? '0%' : `${confStr}%`;
+
+      CLASSES.forEach(cls => {
+        const pbar = document.getElementById(`pbar-${cls}`);
+        const pval = document.getElementById(`pval-${cls}`);
+        const prob = (p1.probabilities && typeof p1.probabilities[cls] === 'number' && Number.isFinite(p1.probabilities[cls]))
+          ? p1.probabilities[cls] * 100.0
+          : null;
+        if (pbar) pbar.style.width = prob !== null ? `${prob.toFixed(1)}%` : '0%';
+        if (pval) pval.textContent = prob !== null ? `${prob.toFixed(1)}%` : '--';
+      });
     }
   }
 }
