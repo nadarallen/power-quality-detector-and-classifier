@@ -12,8 +12,10 @@ import math
 import time
 import socket
 import pickle
+import threading
 import numpy as np
 from http.server import HTTPServer, ThreadingHTTPServer, SimpleHTTPRequestHandler
+from typing import Optional
 from urllib.parse import parse_qs, urlparse
 
 # Standard feature order
@@ -45,6 +47,20 @@ if os.path.exists(WEIGHTS_JSON_PATH):
             print("[PQD Server] Successfully loaded ML model_weights.json!")
     except Exception as e:
         print(f"[PQD Server] Warning loading weights JSON: {e}")
+
+def _get_model_label() -> str:
+    """Returns model layer summary from loaded weights, or 'not loaded'."""
+    if not WEIGHTS_DATA or not isinstance(WEIGHTS_DATA.get('weights'), list):
+        return 'not loaded'
+    weights = WEIGHTS_DATA['weights']
+    if not weights:
+        return 'not loaded'
+    try:
+        dims = [len(weights[0])] + [len(weights[i][0]) for i in range(0, len(weights), 2)]
+        return 'MLP ' + '->'.join(str(d) for d in dims)
+    except Exception:
+        return 'not loaded'
+
 
 def relu(x):
     return np.maximum(0, x)
@@ -114,34 +130,67 @@ ACTIVE_ADAPTER.connect()
 SHARED_PIPELINE = RealtimePQPipeline(adapter=ACTIVE_ADAPTER, event_store=SHARED_EVENT_STORE, device_id="GRID_NODE_1")
 
 
-def set_active_source(source_name: str) -> None:
+SOURCE_LOCK = threading.RLock()
+
+
+def set_active_source(
+    source_name: str,
+    sampling_rate_hz: Optional[float] = None,
+    nominal_frequency_hz: Optional[float] = None,
+) -> None:
     """Switches the active acquisition adapter (simulation vs mock_hardware vs simulink)."""
-    global ACTIVE_ADAPTER, SHARED_PIPELINE
+    global ACTIVE_ADAPTER
+    if not isinstance(source_name, str) or not source_name.strip():
+        raise ValueError("Unknown acquisition source: must be 'simulation', 'mock_hardware', or 'simulink'")
     src = source_name.lower()
     if src in ("mock_hardware", "mock", "hardware"):
-        ACTIVE_ADAPTER = MockHardwareAdapter(device_id="MOCK_HW_GRID_NODE")
+        target_type = "mock_hardware"
     elif src in ("simulation", "sim"):
-        ACTIVE_ADAPTER = SimulationAdapter(device_id="SIM_GRID_NODE_1")
+        target_type = "simulation"
     elif src in ("simulink", "matlab"):
-        ACTIVE_ADAPTER = SimulinkAdapter(device_id="SIMULINK_IEEE9BUS_BUS5", sampling_rate_hz=5000.0, nominal_frequency_hz=60.0)
+        target_type = "simulink"
     else:
-        raise ValueError(f"Unknown acquisition source: {source_name}. Must be 'simulation', 'mock_hardware', or 'simulink'")
-    ACTIVE_ADAPTER.connect()
-    SHARED_PIPELINE.adapter = ACTIVE_ADAPTER
-    SHARED_PIPELINE.device_id = ACTIVE_ADAPTER.device_id
-    SHARED_PIPELINE.ring_buffer = MultiChannelRingBuffer(
-        channels=["L1", "L2", "L3"],
-        device_id=ACTIVE_ADAPTER.device_id,
-        source_type=ACTIVE_ADAPTER.source_type,
-        sampling_rate_hz=ACTIVE_ADAPTER.sampling_rate_hz,
-        nominal_frequency_hz=ACTIVE_ADAPTER.nominal_frequency_hz,
-    )
-    f0 = ACTIVE_ADAPTER.nominal_frequency_hz
-    SHARED_PIPELINE.last_frame_telemetry["source_type"] = ACTIVE_ADAPTER.source_type
-    SHARED_PIPELINE.last_frame_telemetry["device_id"] = ACTIVE_ADAPTER.device_id
-    SHARED_PIPELINE.last_frame_telemetry["nominal_frequency"] = f0
-    SHARED_PIPELINE.last_frame_telemetry["sampling_rate"] = ACTIVE_ADAPTER.sampling_rate_hz
-    SHARED_PIPELINE.last_frame_telemetry["spectrum"]["freqs"] = [h * f0 for h in range(1, 12)]
+        raise ValueError(
+            f"Unknown acquisition source: {source_name}. Allowed: simulation, mock_hardware, simulink"
+        )
+
+    with SOURCE_LOCK:
+        if getattr(ACTIVE_ADAPTER, "source_type", None) == target_type:
+            rate_unchanged = (
+                sampling_rate_hz is None
+                or getattr(ACTIVE_ADAPTER, "sampling_rate_hz", None) == sampling_rate_hz
+            )
+            freq_unchanged = (
+                nominal_frequency_hz is None
+                or getattr(ACTIVE_ADAPTER, "nominal_frequency_hz", None) == nominal_frequency_hz
+            )
+            if rate_unchanged and freq_unchanged:
+                return
+
+        if target_type == "mock_hardware":
+            new_adapter = MockHardwareAdapter(device_id="MOCK_HW_GRID_NODE")
+        elif target_type == "simulation":
+            new_adapter = SimulationAdapter(
+                device_id="SIM_GRID_NODE_1",
+                sampling_rate_hz=sampling_rate_hz if sampling_rate_hz is not None else 5000.0,
+                nominal_frequency_hz=nominal_frequency_hz if nominal_frequency_hz is not None else 50.0,
+            )
+        else:
+            new_adapter = SimulinkAdapter(
+                device_id="SIMULINK_IEEE9BUS_BUS5",
+                sampling_rate_hz=sampling_rate_hz if sampling_rate_hz is not None else 5000.0,
+                nominal_frequency_hz=nominal_frequency_hz if nominal_frequency_hz is not None else 60.0,
+            )
+        new_adapter.connect()
+        new_ring_buffer = MultiChannelRingBuffer(
+            channels=["L1", "L2", "L3"],
+            device_id=new_adapter.device_id,
+            source_type=new_adapter.source_type,
+            sampling_rate_hz=new_adapter.sampling_rate_hz,
+            nominal_frequency_hz=new_adapter.nominal_frequency_hz,
+        )
+        SHARED_PIPELINE.switch_source(new_adapter, new_ring_buffer)
+        ACTIVE_ADAPTER = new_adapter
 
 
 MAX_POST_BYTES = 2 * 1024 * 1024  # 2 MiB
@@ -366,7 +415,7 @@ class PQDServerRequestHandler(SimpleHTTPRequestHandler):
         elif parsed.path == '/api/health':
             self._send_json({
                 'status': 'online',
-                'model': 'Compact MLP 8.4KB Int8',
+                'model': _get_model_label(),
                 'three_phase_engine': 'active',
                 'acquisition_source': getattr(ACTIVE_ADAPTER, 'source_type', 'simulation'),
                 'hardware_state': getattr(ACTIVE_ADAPTER, 'state', 'CONNECTED'),
@@ -464,7 +513,7 @@ class PQDServerRequestHandler(SimpleHTTPRequestHandler):
                 return
             else:
                 self._send_json({'error': '32-feature weights not found'}, status=404)
-        elif parsed.path.endswith('model_weights.json') or parsed.path == '/api/weights':
+        elif parsed.path == '/api/weights':
             if os.path.exists(WEIGHTS_JSON_PATH):
                 with open(WEIGHTS_JSON_PATH, 'rb') as f:
                     self.send_response(200)
@@ -505,7 +554,8 @@ class PQDServerRequestHandler(SimpleHTTPRequestHandler):
                 return
             try:
                 frame = WaveformFrame.from_dict(data)
-                events = SHARED_PIPELINE.process_frame(frame)
+                with SOURCE_LOCK:
+                    events = SHARED_PIPELINE.process_frame(frame)
                 self._send_json({
                     'status': 'success',
                     'frame_sequence': frame.sequence_number,
@@ -567,25 +617,29 @@ class PQDServerRequestHandler(SimpleHTTPRequestHandler):
                     self._send_json({'error': f'Simulink ingestion validation error: {str(e)}'}, status=400)
                     return
 
-                # All validation passed: switch source, set rates, and ingest
-                if not isinstance(ACTIVE_ADAPTER, SimulinkAdapter) or ACTIVE_ADAPTER.nominal_frequency_hz != nominal_frequency_hz:
-                    set_active_source("simulink")
-                ACTIVE_ADAPTER.sampling_rate_hz = sampling_rate_hz
-                ACTIVE_ADAPTER.nominal_frequency_hz = nominal_frequency_hz
-                ACTIVE_ADAPTER.device_id = device_id
-                SHARED_PIPELINE.device_id = device_id
-                if SHARED_PIPELINE.ring_buffer is not None:
-                    SHARED_PIPELINE.ring_buffer.sampling_rate_hz = sampling_rate_hz
-                    SHARED_PIPELINE.ring_buffer.nominal_frequency_hz = nominal_frequency_hz
-
+                # All validation passed: switch source (if needed), set rates, and ingest under SOURCE_LOCK
                 try:
-                    frame = ACTIVE_ADAPTER.ingest_chunk(
-                        channels=validated_channels,
-                        current_channels=validated_currents,
-                        timestamp_utc=ts,
-                        sequence_number=seq_num,
-                    )
-                    events = SHARED_PIPELINE.ingest_samples(frame.phases, timestamp_utc=frame.timestamp_utc)
+                    with SOURCE_LOCK:
+                        if (
+                            not isinstance(ACTIVE_ADAPTER, SimulinkAdapter)
+                            or ACTIVE_ADAPTER.sampling_rate_hz != sampling_rate_hz
+                            or ACTIVE_ADAPTER.nominal_frequency_hz != nominal_frequency_hz
+                        ):
+                            set_active_source(
+                                "simulink",
+                                sampling_rate_hz=sampling_rate_hz,
+                                nominal_frequency_hz=nominal_frequency_hz,
+                            )
+                        ACTIVE_ADAPTER.device_id = device_id
+                        SHARED_PIPELINE.device_id = device_id
+
+                        frame = ACTIVE_ADAPTER.ingest_chunk(
+                            channels=validated_channels,
+                            current_channels=validated_currents,
+                            timestamp_utc=ts,
+                            sequence_number=seq_num,
+                        )
+                        events = SHARED_PIPELINE.ingest_samples(frame.phases, timestamp_utc=frame.timestamp_utc)
                     first_ch_len = len(frame.phases["L1"])
                     dom_status = "MODEL_DOMAIN_MISMATCH" if abs(nominal_frequency_hz - 50.0) > 2.0 else "MODEL_COMPATIBLE"
                     self._send_json({
@@ -615,37 +669,38 @@ class PQDServerRequestHandler(SimpleHTTPRequestHandler):
                     else:
                         is_raw_adc = False
 
-                    if is_raw_adc and not isinstance(ACTIVE_ADAPTER, HardwareAdapter):
-                        raise ValueError('is_raw_adc=true requires an active HardwareAdapter')
+                    with SOURCE_LOCK:
+                        if is_raw_adc and not isinstance(ACTIVE_ADAPTER, HardwareAdapter):
+                            raise ValueError('is_raw_adc=true requires an active HardwareAdapter')
 
-                    ts = data.get('timestamp_utc', None)
-                    if ts is not None:
-                        if not _is_finite_number(ts) or float(ts) < 0.0:
-                            raise ValueError('timestamp_utc must be null or a finite non-negative number')
-                        ts = float(ts)
+                        ts = data.get('timestamp_utc', None)
+                        if ts is not None:
+                            if not _is_finite_number(ts) or float(ts) < 0.0:
+                                raise ValueError('timestamp_utc must be null or a finite non-negative number')
+                            ts = float(ts)
 
-                    # Raw ADC counts bypass the 10 pu input limit, but calibrated values must still be <= 10 pu
-                    validated_channels = _validate_three_phase_channels(
-                        data.get('channels'),
-                        max_pu=None if is_raw_adc else 10.0,
-                    )
+                        # Raw ADC counts bypass the 10 pu input limit, but calibrated values must still be <= 10 pu
+                        validated_channels = _validate_three_phase_channels(
+                            data.get('channels'),
+                            max_pu=None if is_raw_adc else 10.0,
+                        )
 
-                    if is_raw_adc:
-                        channels = ACTIVE_ADAPTER.calibration.raw_to_pu_frame({
-                            ch: np.asarray(arr) for ch, arr in validated_channels.items()
-                        })
-                        for ch, arr in channels.items():
-                            if not np.isfinite(arr).all() or np.any(np.abs(arr) > 10.0):
-                                raise ValueError(f"Calibrated channel '{ch}' exceeds 10.0 pu or is non-finite")
-                        calibrated = True
-                    else:
-                        channels = {
-                            ch: np.asarray(arr, dtype=np.float32)
-                            for ch, arr in validated_channels.items()
-                        }
-                        calibrated = False
+                        if is_raw_adc:
+                            channels = ACTIVE_ADAPTER.calibration.raw_to_pu_frame({
+                                ch: np.asarray(arr) for ch, arr in validated_channels.items()
+                            })
+                            for ch, arr in channels.items():
+                                if not np.isfinite(arr).all() or np.any(np.abs(arr) > 10.0):
+                                    raise ValueError(f"Calibrated channel '{ch}' exceeds 10.0 pu or is non-finite")
+                            calibrated = True
+                        else:
+                            channels = {
+                                ch: np.asarray(arr, dtype=np.float32)
+                                for ch, arr in validated_channels.items()
+                            }
+                            calibrated = False
 
-                    events = SHARED_PIPELINE.ingest_samples(channels, timestamp_utc=ts)
+                        events = SHARED_PIPELINE.ingest_samples(channels, timestamp_utc=ts)
                     first_ch_len = len(next(iter(channels.values())))
                     self._send_json({
                         'status': 'success',
@@ -659,8 +714,14 @@ class PQDServerRequestHandler(SimpleHTTPRequestHandler):
                     self._send_json({'error': f'Failed to ingest sample chunk: {str(e)}'}, status=400)
         elif parsed.path == '/api/simulation/disturbance':
             # Control simulation / mock disturbance dynamically from UI
-            phase = data.get('phase', 'L1')
-            dist = data.get('disturbance', 'Normal')
+            phase = data.get('phase')
+            dist = data.get('disturbance')
+            if not isinstance(phase, str) or phase not in ('L1', 'L2', 'L3', 'ALL'):
+                self._send_json({'error': "Invalid or missing 'phase'. Allowed: L1, L2, L3, ALL"}, status=400)
+                return
+            if not isinstance(dist, str) or dist not in CLASSES:
+                self._send_json({'error': f"Invalid or missing 'disturbance'. Allowed: {', '.join(CLASSES)}"}, status=400)
+                return
             try:
                 if hasattr(ACTIVE_ADAPTER, 'set_phase_disturbance'):
                     ACTIVE_ADAPTER.set_phase_disturbance(phase, dist)
@@ -675,8 +736,14 @@ class PQDServerRequestHandler(SimpleHTTPRequestHandler):
             except Exception as e:
                 self._send_json({'error': str(e)}, status=400)
         elif parsed.path == '/api/adapter/source':
-            # Dynamically switch between acquisition sources (simulation, mock_hardware)
-            source = data.get('source', 'simulation')
+            # Dynamically switch between acquisition sources
+            source = data.get('source')
+            if not isinstance(source, str) or not source.strip():
+                self._send_json(
+                    {'error': "Missing or invalid 'source'. Allowed: simulation, mock_hardware, simulink"},
+                    status=400,
+                )
+                return
             try:
                 set_active_source(source)
                 self._send_json({

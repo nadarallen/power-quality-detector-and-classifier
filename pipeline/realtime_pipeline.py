@@ -12,6 +12,7 @@ Integrates:
 
 import time
 import logging
+import threading
 from typing import Optional, Callable, Dict, Any, List
 import numpy as np
 
@@ -53,6 +54,12 @@ class RealtimePQPipeline:
         self.is_running = False
         self.frames_processed = 0
         self.total_events_detected = 0
+        self._lock = threading.RLock()
+
+        self.last_frame_telemetry: Dict[str, Any] = self._build_initial_telemetry()
+
+    def _build_initial_telemetry(self) -> Dict[str, Any]:
+        """Builds clean initial telemetry for the active adapter."""
         
         f0 = getattr(self.adapter, "nominal_frequency_hz", 60.0) if self.adapter else 60.0
         fs = getattr(self.adapter, "sampling_rate_hz", 5000.0) if self.adapter else 5000.0
@@ -61,7 +68,7 @@ class RealtimePQPipeline:
         hw_state = getattr(self.adapter, "state", "CONNECTED") if self.adapter else "CONNECTED"
 
         dom_status = "MODEL_DOMAIN_MISMATCH" if abs(f0 - 50.0) > 2.0 else "MODEL_COMPATIBLE"
-        self.last_frame_telemetry: Dict[str, Any] = {
+        return {
             "timestamp": time.time(),
             "sampling_rate": fs,
             "sampling_rate_hz": fs,
@@ -88,6 +95,24 @@ class RealtimePQPipeline:
             }
         }
 
+    def switch_source(
+        self,
+        adapter: AcquisitionAdapter,
+        ring_buffer: MultiChannelRingBuffer,
+    ) -> None:
+        """Atomically swaps the active adapter and ring buffer and resets running state."""
+        with self._lock:
+            self.adapter = adapter
+            self.device_id = adapter.device_id
+            self.ring_buffer = ring_buffer
+            self.engine = ThreePhaseEventEngine(
+                classifier_fn=None,
+                confidence_threshold=0.60,
+            )
+            self.frames_processed = 0
+            self.total_events_detected = 0
+            self.last_frame_telemetry = self._build_initial_telemetry()
+
     def process_frame(self, frame: WaveformFrame) -> List[PQEvent]:
         """
         Processes a single synchronized multi-channel WaveformFrame.
@@ -107,89 +132,92 @@ class RealtimePQPipeline:
             if p not in frame.phases or len(frame.phases[p]) == 0:
                 raise ValueError(f"Missing or empty required phase '{p}'")
         
-        # Ingest into EventEngine
-        events = self.engine.process_frame(frame)
-        self.frames_processed += 1
-        
-        # Persist completed events
+        with self._lock:
+            # Ingest into EventEngine
+            events = self.engine.process_frame(frame)
+            self.frames_processed += 1
+            for _ in events:
+                self.total_events_detected += 1
+
+            # Update telemetry summary while holding the lock so source switches cannot interleave
+            phases_telem = {}
+            for p, (_, _, pm) in getattr(self.engine, "last_detected_states", {}).items():
+                is_phys_norm = (
+                    (pm.thd_2_11 < 5.0) and
+                    (0.50 <= pm.rms_voltage <= 1.20) and
+                    abs(pm.fundamental_frequency - 60.0) <= 3.0
+                ) if getattr(pm, "domain_status", "") == "MODEL_DOMAIN_MISMATCH" else (pm.classification == "Normal")
+
+                phases_telem[p] = {
+                    "rms_voltage": pm.rms_voltage,
+                    "peak_voltage": getattr(pm, "peak_voltage", round(pm.rms_voltage * 1.414, 4)),
+                    "crest_factor": getattr(pm, "crest_factor", 1.414),
+                    "thd": pm.thd_2_11,
+                    "frequency": pm.fundamental_frequency,
+                    "classification": pm.classification,
+                    "raw_model_prediction": pm.classification,
+                    "confidence": pm.confidence,
+                    "physical_status": "NORMAL" if is_phys_norm else "DISTURBED",
+                    "harmonics": pm.harmonics,
+                    "domain_status": getattr(pm, "domain_status", "MODEL_COMPATIBLE"),
+                }
+
+            # Extract true harmonic spectrum from primary phase (or first available)
+            primary_phase = "L1" if "L1" in phases_telem else next(iter(phases_telem.keys()), None)
+            spectrum_dict = {}
+            f0 = getattr(frame, "nominal_frequency_hz", 50.0)
+            if primary_phase and primary_phase in phases_telem:
+                h_dict = phases_telem[primary_phase].get("harmonics", {})
+                spectrum_dict = {
+                    "freqs": [h * f0 for h in range(1, 12)],
+                    "magnitudes": [float(h_dict.get(f"h{h}", 0.0)) for h in range(1, 12)]
+                }
+
+            hw_state = getattr(self.adapter, "state", "ACQUIRING" if self.is_running else "CONNECTED")
+            has_active_events = bool(self.engine.get_active_events())
+            frame_domain_status = "MODEL_DOMAIN_MISMATCH" if abs(frame.nominal_frequency_hz - 50.0) > 2.0 else "MODEL_COMPATIBLE"
+
+            telemetry_snapshot = {
+                "timestamp": frame.timestamp_utc,
+                "sampling_rate": frame.sampling_rate_hz,
+                "sampling_rate_hz": frame.sampling_rate_hz,
+                "nominal_frequency": frame.nominal_frequency_hz,
+                "nominal_frequency_hz": frame.nominal_frequency_hz,
+                "model_domain_status": frame_domain_status,
+                "device_id": frame.device_id,
+                "source_type": frame.source_type,
+                "hardware_state": hw_state,
+                "frames_processed": self.frames_processed,
+                "events_detected": self.total_events_detected,
+                "total_events": self.store.count_events(),
+                "active_events": [e.event_id for e in self.engine.get_active_events()],
+                "status": "ANOMALY" if has_active_events else "NORMAL",
+                "physical_status": "ANOMALY" if has_active_events else "NORMAL",
+                "phases": phases_telem,
+                "spectrum": spectrum_dict,
+                "waveforms": {
+                    p: [round(float(v), 4) for v in frame.phases[p]]
+                    for p in frame.available_phases
+                },
+            }
+            self.last_frame_telemetry = telemetry_snapshot
+
+        # Persist completed events and notify outside the lock using local values
         for evt in events:
-            self.total_events_detected += 1
             try:
                 self.store.save_event(evt)
             except Exception as e:
                 logger.error(f"Failed to persist event {evt.event_id}: {e}")
-                
+
             if self.on_event_callback:
                 try:
                     self.on_event_callback(evt)
                 except Exception as e:
                     logger.error(f"Error in on_event_callback: {e}")
 
-        # Update telemetry summary
-        phases_telem = {}
-        for p, (_, _, pm) in getattr(self.engine, "last_detected_states", {}).items():
-            is_phys_norm = (
-                (pm.thd_2_11 < 5.0) and
-                (0.50 <= pm.rms_voltage <= 1.20) and
-                abs(pm.fundamental_frequency - 60.0) <= 3.0
-            ) if getattr(pm, "domain_status", "") == "MODEL_DOMAIN_MISMATCH" else (pm.classification == "Normal")
-
-            phases_telem[p] = {
-                "rms_voltage": pm.rms_voltage,
-                "peak_voltage": getattr(pm, "peak_voltage", round(pm.rms_voltage * 1.414, 4)),
-                "crest_factor": getattr(pm, "crest_factor", 1.414),
-                "thd": pm.thd_2_11,
-                "frequency": pm.fundamental_frequency,
-                "classification": pm.classification,
-                "raw_model_prediction": pm.classification,
-                "confidence": pm.confidence,
-                "physical_status": "NORMAL" if is_phys_norm else "DISTURBED",
-                "harmonics": pm.harmonics,
-                "domain_status": getattr(pm, "domain_status", "MODEL_COMPATIBLE"),
-            }
-
-        # Extract true harmonic spectrum from primary phase (or first available)
-        primary_phase = "L1" if "L1" in phases_telem else next(iter(phases_telem.keys()), None)
-        spectrum_dict = {}
-        f0 = getattr(frame, "nominal_frequency_hz", 50.0)
-        if primary_phase and primary_phase in phases_telem:
-            h_dict = phases_telem[primary_phase].get("harmonics", {})
-            spectrum_dict = {
-                "freqs": [h * f0 for h in range(1, 12)],
-                "magnitudes": [float(h_dict.get(f"h{h}", 0.0)) for h in range(1, 12)]
-            }
-
-        hw_state = getattr(self.adapter, "state", "ACQUIRING" if self.is_running else "CONNECTED")
-        has_active_events = bool(self.engine.get_active_events())
-        frame_domain_status = "MODEL_DOMAIN_MISMATCH" if abs(frame.nominal_frequency_hz - 50.0) > 2.0 else "MODEL_COMPATIBLE"
-
-        self.last_frame_telemetry = {
-            "timestamp": frame.timestamp_utc,
-            "sampling_rate": frame.sampling_rate_hz,
-            "sampling_rate_hz": frame.sampling_rate_hz,
-            "nominal_frequency": frame.nominal_frequency_hz,
-            "nominal_frequency_hz": frame.nominal_frequency_hz,
-            "model_domain_status": frame_domain_status,
-            "device_id": frame.device_id,
-            "source_type": frame.source_type,
-            "hardware_state": hw_state,
-            "frames_processed": self.frames_processed,
-            "events_detected": self.total_events_detected,
-            "total_events": self.store.count_events(),
-            "active_events": [e.event_id for e in self.engine.get_active_events()],
-            "status": "ANOMALY" if has_active_events else "NORMAL",
-            "physical_status": "ANOMALY" if has_active_events else "NORMAL",
-            "phases": phases_telem,
-            "spectrum": spectrum_dict,
-            "waveforms": {
-                p: [round(float(v), 4) for v in frame.phases[p]]
-                for p in frame.available_phases
-            },
-        }
-
         if self.on_frame_callback:
             try:
-                self.on_frame_callback(frame, self.last_frame_telemetry)
+                self.on_frame_callback(frame, telemetry_snapshot)
             except Exception as e:
                 logger.error(f"Error in on_frame_callback: {e}")
 
@@ -205,28 +233,29 @@ class RealtimePQPipeline:
         extracts ready WaveformFrame sliding windows, and executes pipeline analysis.
         Returns all newly completed PQEvents.
         """
-        if self.ring_buffer is None:
-            sampling_rate_hz = getattr(self.adapter, "sampling_rate_hz", 5000.0) if self.adapter else 5000.0
-            nominal_frequency_hz = getattr(self.adapter, "nominal_frequency_hz", 50.0) if self.adapter else 50.0
-            self.ring_buffer = MultiChannelRingBuffer(
-                channels=list(samples.keys()),
-                device_id=self.device_id,
-                source_type=getattr(self.adapter, "source_type", "stream") if self.adapter else "stream",
-                sampling_rate_hz=sampling_rate_hz,
-                nominal_frequency_hz=nominal_frequency_hz,
-            )
+        with self._lock:
+            if self.ring_buffer is None:
+                sampling_rate_hz = getattr(self.adapter, "sampling_rate_hz", 5000.0) if self.adapter else 5000.0
+                nominal_frequency_hz = getattr(self.adapter, "nominal_frequency_hz", 50.0) if self.adapter else 50.0
+                self.ring_buffer = MultiChannelRingBuffer(
+                    channels=list(samples.keys()),
+                    device_id=self.device_id,
+                    source_type=getattr(self.adapter, "source_type", "stream") if self.adapter else "stream",
+                    sampling_rate_hz=sampling_rate_hz,
+                    nominal_frequency_hz=nominal_frequency_hz,
+                )
 
-        self.ring_buffer.append_samples(samples, timestamp_utc=timestamp_utc)
+            self.ring_buffer.append_samples(samples, timestamp_utc=timestamp_utc)
 
-        closed_events: List[PQEvent] = []
-        while self.ring_buffer.has_window():
-            frame = self.ring_buffer.get_next_window()
-            if frame is None:
-                break
-            evts = self.process_frame(frame)
-            closed_events.extend(evts)
+            closed_events: List[PQEvent] = []
+            while self.ring_buffer.has_window():
+                frame = self.ring_buffer.get_next_window()
+                if frame is None:
+                    break
+                evts = self.process_frame(frame)
+                closed_events.extend(evts)
 
-        return closed_events
+            return closed_events
 
     def run_iterations(self, count: int = 10) -> List[PQEvent]:
         """Runs the pipeline for a fixed number of frames (useful in batch/tests)."""
@@ -246,4 +275,5 @@ class RealtimePQPipeline:
 
     def get_latest_telemetry(self) -> Dict[str, Any]:
         """Returns the current state and operational telemetry."""
-        return self.last_frame_telemetry
+        with self._lock:
+            return dict(self.last_frame_telemetry)

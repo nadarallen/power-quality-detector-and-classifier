@@ -126,6 +126,8 @@ class EventStore:
             where += " AND event_class = ?"
             params.append(event_class)
         if phase:
+            if phase not in ("L1", "L2", "L3"):
+                raise ValueError("phase must be one of L1, L2, L3")
             where += " AND affected_phases LIKE ?"
             params.append(f'%"{phase}"%')
         if start_time_after is not None:

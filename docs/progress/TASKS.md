@@ -5,7 +5,7 @@ _Owner: coordinator. Read this first in every new session. Keep it short: detail
 ## Handoff (update before compaction, handoff, or the end of a session)
 - **Goal right now:** T-009 (`web/` dashboard fix) is in `review` on this branch. T-008 is pending user approval.
 - **Last verified state (2026-12-26):** a fresh Linux clone with `requirements.txt` passes 323 tests, 1 skipped (needs DAQ hardware); `scripts/verify_dataset_freeze.py` passes. Before this, seven integrity tests failed on every Linux clone because of line endings.
-- **Next action:** Allen decides on T-008 (whether other devices on the network must reach the server), then fix the defects from the API review.
+- **Next action:** Independent review of T-008 (parts 1-3).
 - **Blockers:** none for software work. The hardware tasks are blocked on choosing acquisition hardware.
 - **Watch:** the tests write to the tracked `data/pq_events.db`; run `git restore data/pq_events.db` after them.
 - **T-003/T-004 review:** independent review at `docs/progress/reviews/t003-t004-review.md` (`Verdict: APPROVE WITH FIXES`).
@@ -20,7 +20,7 @@ _Owner: coordinator. Read this first in every new session. Keep it short: detail
 | T-005 | Document the Firebase contract used by the mobile app and firmware | architect | docs/API_CONTRACTS.md | todo | — |
 | T-006 | Measure on-device ESP32 inference latency (NFR-3) | backend-dev | firmware/ | blocked (hardware) | — |
 | T-007 | Physical validation protocol, Phase 6 (NFR-8, FR-15) | backend-dev + qa-reviewer | validation/ | blocked (hardware) | — |
-| T-008 | Fix the API defects from T-003 (network exposure, input checks, false calibration flag) | backend-dev | server.py, pipeline/, storage/, tests/ | pending user approval | fix order in the review |
+| T-008 | Fix the API defects from T-003 (network exposure, input checks, false calibration flag) | backend-dev | server.py, pipeline/, storage/, tests/ | review | parts 1-3 complete; ready for independent review |
 | T-009 | Web page: fit small screens, show only measured results | frontend-dev | web/ | done | `web/` on this branch |
 | T-010 | Let the live server use the 60 Hz Phase 4C model for 60 Hz frames | architect, backend-dev | dsp/phase_processor.py | todo | needs an ADR |
 
