@@ -93,8 +93,19 @@ class RealtimePQPipeline:
         Processes a single synchronized multi-channel WaveformFrame.
         Validates frame, passes to ThreePhaseEventEngine, saves and notifies.
         """
-        # Validate frame
-        frame.validate()
+        # Validate frame; allow clipped hardware readings if saturation is the only issue
+        is_valid, errors = frame.validate()
+        if not is_valid:
+            non_clip_errors = [
+                e for e in errors
+                if "Hardware saturation/clipping flagged" not in e
+            ]
+            if non_clip_errors:
+                raise ValueError("; ".join(non_clip_errors))
+
+        for p in ("L1", "L2", "L3"):
+            if p not in frame.phases or len(frame.phases[p]) == 0:
+                raise ValueError(f"Missing or empty required phase '{p}'")
         
         # Ingest into EventEngine
         events = self.engine.process_frame(frame)
