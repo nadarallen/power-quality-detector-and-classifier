@@ -1,7 +1,7 @@
 # Project Quickstart & Execution Guide
 
 **Project Title:** AI-Based Real-Time Power Quality Disturbance Classification Using Machine Learning with IEEE 9-Bus Simulation  
-**Current Status:** Phase 3 Complete (Eight Disturbance Classes Audited)  
+**Current Status:** Phase 4 Complete (60 Hz Model Trained and Evaluated)  
 **Authoritative Frequency:** 60 Hz  
 **Authoritative Sampling Rate:** 5,000 Hz ($T_s = 200\ \mu\text{s}$, $N = 1,000$ samples per 200 ms frame)  
 
@@ -10,14 +10,17 @@
 ## 1. Environment Setup
 
 ### 1.1 Python Environment
-Requires Python 3.10+ (tested on Python 3.10, 3.12, 3.14).
+Requires Python 3.12 or newer (the pinned packages need it; tested on 3.12).
 
 ```bash
 # Clone repository and navigate to root
 cd power-quality-detector-and-classifier
 
-# Install dependencies
-pip install numpy scipy pandas scikit-learn pytest requests jsonschema matplotlib
+# Install the pinned packages
+pip install -r requirements.txt
+
+# Only for the Streamlit dashboard (Workflow 2)
+pip install -r requirements-dashboard.txt
 ```
 
 ### 1.2 MATLAB / Simulink Environment (Optional for Simulation)
@@ -39,9 +42,11 @@ pytest -v
 
 **Expected Result:**
 ```
-================= 300 passed, 2 skipped, 2 warnings in 7.80s ==================
+================= 323 passed, 1 skipped, 2 warnings ==================
 ```
-*(2 skipped tests correspond to GPU/CUDA acceleration checks on CPU-only machines).*
+*(The skipped test needs physical DAQ hardware.)*
+
+The tests write to `data/pq_events.db`. Run `git restore data/pq_events.db` afterwards.
 
 ---
 
@@ -94,20 +99,23 @@ In MATLAB:
 % Add integration path
 addpath('integration/matlab');
 
-% Run automated simulation and stream chunks to http://localhost:8500
-send_simulink_pqd_auto('IEEE_9bus/IEEE_9bus_PQD_DISTURBANCES.slx');
+% Run the simulation in a loop and stream frames to http://localhost:8500
+stream_simulink_live('cycles', 20);
+
+% Or, after running the model yourself in Simulink, send that result
+send_pqd_now();
 ```
 
 The MATLAB script will:
 1. Execute the 60-Hz IEEE 9-bus simulation.
 2. Capture continuous three-phase voltages at Bus 5.
 3. Resample to 5,000 Hz.
-4. Stream 50 ms chunks via HTTP POST to `/api/simulink/ingest_chunk`.
+4. Send the samples by HTTP POST to `/api/ingest/simulink`.
 5. Display live waveform oscillations in the web dashboard.
 
 ---
 
-### Workflow 4: Inspect Audited 60-Hz Disturbance Datasets
+### Workflow 5: Inspect Audited 60-Hz Disturbance Datasets
 
 All 8 audited disturbance classes are organized under `data/ieee9bus_60hz/`:
 
@@ -117,31 +125,31 @@ import pandas as pd
 
 # Load Sag features
 sag_features = pd.read_csv("data/ieee9bus_60hz/sag/sag_features.csv")
-print(f"Sag dataset shape: {sag_features.shape}") # (1152, 33)
+print(f"Sag dataset shape: {sag_features.shape}") # (1152, 48)
 
 # Load raw Sag waveforms
-sag_waveforms = np.load("data/ieee9bus_60hz/sag/sag_waveforms.npz")
-print(f"Sag waveform tensor: {sag_waveforms['V'].shape}") # (1152, 1000, 3)
+sag_waveforms = np.load("data/ieee9bus_60hz/sag/sag_waveforms.npz", allow_pickle=True)
+print(f"Sag waveform tensor: {sag_waveforms['waveforms'].shape}") # (1152, 1000, 3)
 ```
 
 ---
 
-### Workflow 5: Run Production 32-Feature DSP on Custom Signals
+### Workflow 6: Run Production 32-Feature DSP on Custom Signals
 
 ```python
 import numpy as np
-from dsp.enhanced_features import extract_32_features
+from dsp.enhanced_features import extract_enhanced_features
 
 # Generate 200 ms 60-Hz test signal at 5 kHz (1,000 samples)
 t = np.linspace(0, 0.200, 1000, endpoint=False)
 v_test = np.sin(2 * np.pi * 60.0 * t) + 0.05 * np.sin(2 * np.pi * 300.0 * t)
 
-# Extract authoritative 32-feature vector
-features = extract_32_features(v_test, sampling_rate_hz=5000.0, nominal_frequency_hz=60.0)
+# Extract the features (the model uses 32 of the values returned)
+features = extract_enhanced_features(v_test, sample_rate=5000.0, f0=60.0)
 
 print(f"RMS Voltage: {features['rms_voltage']:.4f} pu")
 print(f"Total Harmonic Distortion (THD): {features['thd']:.2f}%")
-print(f"Orthogonal Projection SNR: {features['snr_db']:.2f} dB")
+print(f"Orthogonal Projection SNR: {features['snr']:.2f} dB")
 ```
 
 ---

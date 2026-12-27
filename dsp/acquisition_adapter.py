@@ -643,20 +643,14 @@ class SimulinkAdapter(AcquisitionAdapter):
         Ingests a 3-phase waveform chunk from MATLAB/Simulink and returns
         a validated WaveformFrame with 60 Hz metadata.
         """
-        if not self.is_connected:
-            self.connect()
+        if sequence_number is not None and (
+            isinstance(sequence_number, bool)
+            or not isinstance(sequence_number, int)
+            or sequence_number < 0
+        ):
+            raise ValueError("sequence_number must be a non-negative integer")
 
-        self.state = AcquisitionState.ACQUIRING
-        self.chunks_received_count += 1
-        if sequence_number is not None:
-            self.sequence_number = sequence_number
-        else:
-            self.sequence_number += 1
-
-        ts = timestamp_utc if timestamp_utc is not None else time.time()
-        self.last_timestamp_utc = ts
-
-        # Validate channel presence
+        # Validate channel presence and convert to arrays before mutating state
         phases = {}
         for p in ["L1", "L2", "L3"]:
             if p in channels:
@@ -680,11 +674,8 @@ class SimulinkAdapter(AcquisitionAdapter):
             if len(phases[p]) != first_len:
                 raise ValueError(f"Phase length mismatch: L1 has {first_len} samples, but {p} has {len(phases[p])}")
 
-        self.total_samples_received += first_len
-        self.last_ingested_chunk = phases
-
-        if current_channels:
-            self.last_current_chunk = {k: np.asarray(v, dtype=np.float32) for k, v in current_channels.items()}
+        ts = timestamp_utc if timestamp_utc is not None else time.time()
+        next_seq = sequence_number if sequence_number is not None else (self.sequence_number + 1)
 
         frame = WaveformFrame(
             timestamp_utc=ts,
@@ -692,10 +683,26 @@ class SimulinkAdapter(AcquisitionAdapter):
             nominal_frequency_hz=self.nominal_frequency_hz,
             source_type=self.source_type,
             device_id=self.device_id,
-            sequence_number=self.sequence_number,
+            sequence_number=next_seq,
             phases=phases,
         )
-        frame.validate()
+        is_valid, errors = frame.validate()
+        if not is_valid:
+            raise ValueError("; ".join(errors))
+
+        # All validation passed: now mutate adapter state
+        if not self.is_connected:
+            self.connect()
+        self.state = AcquisitionState.ACQUIRING
+        self.chunks_received_count += 1
+        self.sequence_number = next_seq
+        self.last_timestamp_utc = ts
+        self.total_samples_received += first_len
+        self.last_ingested_chunk = phases
+
+        if current_channels:
+            self.last_current_chunk = {k: np.asarray(v, dtype=np.float32) for k, v in current_channels.items()}
+
         return frame
 
     def acquire_frame(self) -> Optional[WaveformFrame]:

@@ -1,0 +1,16 @@
+# The dataset and model files below were hashed on Windows, so their recorded
+# SHA-256 values are for CRLF line endings. Check them out with CRLF on every
+# system, or the integrity checks and tests fail on Linux and macOS.
+data/ieee9bus_60hz/**/*.csv text eol=crlf
+data/ieee9bus_60hz/**/*.json text eol=crlf
+docs/gate3t_notch_dataset_summary.json text eol=crlf
+docs/gate3w_transient_dataset_summary.json text eol=crlf
+experiments/phase4c/models/*.json text eol=crlf
+experiments/phase4d/*.csv text eol=crlf
+experiments/phase4d/*.json text eol=crlf
+ml/models/model_weights_32.json text eol=crlf
+
+# These were hashed with LF line endings.
+"Dataset/BARC DATA.csv" text eol=lf
+data/pqd_features.csv text eol=lf
+data/splits/*.csv text eol=lf

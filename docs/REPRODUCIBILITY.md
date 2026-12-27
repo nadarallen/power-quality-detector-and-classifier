@@ -22,7 +22,7 @@
   - Stop Function (`StopFcn`): `''` (disabled during batch runs)
 
 ### 1.2 Python Environment
-- **Python Version**: Python 3.10, 3.11, 3.12, 3.13, or 3.14 (tested on 3.12 and 3.14.2).
+- **Python Version**: Python 3.12 or newer (tested on 3.12 and 3.14.2).
 - **Core Dependencies**:
   ```text
   numpy>=1.24.0
@@ -53,7 +53,7 @@ SHA-256: 5D833D8FDC5086B7BEC437A30A7829B4EA6D1B9BEFA93DF75E7CA0631BEB084D
 ## 3. How to Run the Automated Test Suite
 
 ### 3.1 Run Complete Project Regression Suite
-To execute all 300 automated unit, physical validation, and regression tests:
+To execute all 324 automated unit, physical validation, and regression tests:
 
 ```bash
 pytest -v
@@ -61,15 +61,15 @@ pytest -v
 
 Expected result:
 ```text
-================= 300 passed, 2 skipped, 2 warnings in ~8s ==================
+================= 323 passed, 1 skipped, 2 warnings ==================
 ```
 
 ### 3.2 Run Targeted Disturbance Class Test Suites
-- **Voltage Sag**: `pytest tests/test_gate3d_sag.py tests/test_gate3e_sag_dataset.py tests/test_gate3f_sag_audit.py -v`
-- **Voltage Swell**: `pytest tests/test_gate3g_swell.py tests/test_gate3h_swell_dataset.py tests/test_gate3i_swell_audit.py -v`
-- **Voltage Interruption**: `pytest tests/test_gate3j_interruption.py tests/test_gate3k_interruption_dataset.py tests/test_gate3l_interruption_audit.py -v`
-- **Harmonics**: `pytest tests/test_gate3m_harmonics.py tests/test_gate3n_harmonics_dataset.py tests/test_gate3o_harmonics_audit.py -v`
-- **Voltage Flicker**: `pytest tests/test_gate3p_flicker.py tests/test_gate3q_flicker_dataset.py tests/test_gate3r_flicker_audit.py -v`
+- **Voltage Sag**: `pytest tests/test_gate3d_sag.py tests/test_gate3e_sag_dataset.py -v`
+- **Voltage Swell**: `pytest tests/test_gate3g_swell.py tests/test_gate3h_swell_dataset.py -v`
+- **Voltage Interruption**: `pytest tests/test_gate3j_interruption.py tests/test_gate3k_interruption_dataset.py -v`
+- **Harmonics**: `pytest tests/test_gate3m_harmonics.py tests/test_gate3n_harmonics_dataset.py -v`
+- **Voltage Flicker**: `pytest tests/test_gate3p_flicker.py tests/test_gate3q_flicker_dataset.py -v`
 - **Voltage Notch**: `pytest tests/test_gate3s_notch.py tests/test_gate3t_notch_dataset.py tests/test_gate3u_notch_audit.py -v`
 - **Oscillatory Transient**: `pytest tests/test_gate3v_transient.py tests/test_gate3w_transient_dataset.py tests/test_gate3x_transient_audit.py -v`
 

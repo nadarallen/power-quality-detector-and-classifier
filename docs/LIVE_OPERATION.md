@@ -18,6 +18,9 @@ The system architecture supports four distinct operational modes without modifyi
 > [!NOTE]
 > Until an isolated physical measurement front-end is connected and verified, the system must **NEVER** be reported as "real-world validated". It is classified as **Hardware-Agnostic & Acquisition-Ready**.
 
+### Network Binding (`PQD_BIND_HOST`)
+By default, `server.py` binds to `127.0.0.1` (loopback only) and rejects requests whose `Host` header is not `localhost`, `127.0.0.1`, or `[::1]`. To expose the server to other devices on the local network (e.g. an external Simulink host), set `PQD_BIND_HOST=0.0.0.0` before starting `server.py`. When bound to a non-loopback address, the server logs a startup warning that anyone on the network can read and change data.
+
 ---
 
 ## 2. Dynamic Source Switching
@@ -28,15 +31,15 @@ The active acquisition source can be changed on-the-fly via the REST API without
 ```bash
 curl -X POST http://localhost:8500/api/adapter/source \
   -H "Content-Type: application/json" \
-  -d '{"source": "mock_hardware", "sampling_rate": 5000.0}'
+  -d '{"source": "mock_hardware"}'
 ```
 
 Response:
 ```json
 {
-  "status": "success",
+  "status": "source_switched",
   "active_source": "mock_hardware",
-  "sampling_rate": 5000.0
+  "device_id": "MOCK_HW_GRID_NODE"
 }
 ```
 
@@ -48,11 +51,16 @@ curl http://localhost:8500/api/health
 Response:
 ```json
 {
-  "status": "ok",
-  "db_connected": true,
-  "events_count": 42,
+  "status": "online",
+  "model": "MLP 8->64->32->8",
+  "three_phase_engine": "active",
   "acquisition_source": "mock_hardware",
-  "sampling_rate": 5000.0
+  "hardware_state": "CONNECTED",
+  "sampling_rate": 5000.0,
+  "nominal_frequency": 50.0,
+  "device_id": "MOCK_HW_GRID_NODE",
+  "events_persisted": 42,
+  "timestamp": 1726830000.0
 }
 ```
 
@@ -61,16 +69,17 @@ Response:
 ## 3. Real-Time Ingestion Endpoints
 
 ### 3.1 Calibrated Voltage Ingestion (`POST /api/ingest`)
-Accepts pre-calibrated floating-point values in per-unit (pu) or engineering Volts:
+Accepts one frame of calibrated values in per-unit (pu). The three phases must have the same length:
 
 ```bash
 curl -X POST http://localhost:8500/api/ingest \
   -H "Content-Type: application/json" \
   -d '{
-    "sampling_rate": 5000.0,
-    "timestamp": 1726830000.0,
+    "sampling_rate_hz": 5000.0,
+    "nominal_frequency_hz": 50.0,
+    "timestamp_utc": 1726830000.0,
     "device_id": "FIELD-DAQ-01",
-    "channels": {
+    "phases": {
       "L1": [0.0, 0.05, 0.1, ...],
       "L2": [-0.86, -0.80, -0.75, ...],
       "L3": [0.86, 0.75, 0.65, ...]
@@ -79,22 +88,19 @@ curl -X POST http://localhost:8500/api/ingest \
 ```
 
 ### 3.2 Raw ADC Chunk Ingestion (`POST /api/ingest/chunk`)
-Accepts raw integer ADC counts from external microcontrollers or DAQ drivers, automatically running them through the calibrated conversion pipeline and saturation checker:
+Accepts chunks of any length. With `is_raw_adc` set to `true`, a `HardwareAdapter` (such as `mock_hardware`) must be active so raw ADC counts can be converted to per-unit; otherwise the server returns 400. For non-hardware sources, omit `is_raw_adc` (or set it to `false`) and send per-unit values:
 
 ```bash
 curl -X POST http://localhost:8500/api/ingest/chunk \
   -H "Content-Type: application/json" \
   -d '{
-    "device_id": "STM32-DAQ-01",
-    "sequence_id": 1042,
-    "sampling_rate": 5000.0,
-    "timestamp": 1726830001.25,
-    "raw_counts": {
+    "is_raw_adc": true,
+    "timestamp_utc": 1726830001.25,
+    "channels": {
       "L1": [120, 1500, 3100, ...],
       "L2": [-2500, -1800, -900, ...],
       "L3": [2380, 300, -2200, ...]
-    },
-    "dropped_samples": 0
+    }
   }'
 ```
 
@@ -110,4 +116,4 @@ Regardless of whether samples originate from `SimulationAdapter`, `MockHardwareA
 4. **Machine Learning Inference**: Evaluates the trained Compact MLP (`model_weights_32.json`) forward pass per phase; applies uncertainty gating ($P(\text{class}) \ge 0.60$).
 5. **Event Aggregation**: `ThreePhaseEventEngine` correlates single-phase and multi-phase disturbances, monitors nadir/peak duration, merges overlapping windows, and avoids spurious duplicates.
 6. **Persistence**: Saves confirmed `PQEvent` records into SQLite (`data/pq_events.db`).
-7. **Telemetry**: Broadcasts live waveform snapshots and event notifications via Server-Sent Events (`/api/telemetry/stream`) to connected dashboard clients.
+7. **Telemetry**: Broadcasts live waveform snapshots and event notifications via Server-Sent Events (`/api/stream/telemetry`) to connected dashboard clients.

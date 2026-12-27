@@ -7,6 +7,7 @@
 
 > [!NOTE]
 > This document is preserved as a historical architectural baseline from September 20, 2026.
+> Its commit, test counts and accuracy figures are from that date and describe the 50 Hz models. "32 features" is the set the model uses; "47" is every feature the extractor computed then.
 > For the authoritative current project status, Phase 3 completion metrics, and current architecture, refer to [`docs/PROJECT_STATUS.md`](PROJECT_STATUS.md).
 
 ---

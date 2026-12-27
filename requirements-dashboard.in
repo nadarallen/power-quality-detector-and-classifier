@@ -1,0 +1,5 @@
+# Adds the Streamlit dashboards (app.py and app_frontend.py).
+#   uv pip compile --universal --python-version 3.12 requirements-dashboard.in -o requirements-dashboard.txt
+-r requirements.in
+plotly
+streamlit
