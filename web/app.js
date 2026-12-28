@@ -1215,6 +1215,24 @@ function handleTelemetryData(telem) {
     }
   }
 
+  const isReplay = telem.device_id === 'REPLAY_IEEE9BUS';
+  const simTitleEl = document.getElementById('simulink-card-title');
+  if (simTitleEl) {
+    simTitleEl.textContent = isReplay ? 'RECORDED WAVEFORMS (REPLAY)' : 'IEEE 9-BUS SIMULINK ACTIVE';
+  }
+  const simModelEl = document.getElementById('simulink-model-line');
+  if (simModelEl) {
+    if (isReplay) {
+      simModelEl.textContent = '• Source: recorded IEEE 9-bus Simulink runs';
+    } else {
+      simModelEl.innerHTML = '• Model: <span style="color: #f1e05a;">IEEE_9bus_PQD_HIL_R2025a.slx</span>';
+    }
+  }
+  const simMatlabEl = document.getElementById('simulink-matlab-commands');
+  if (simMatlabEl) {
+    simMatlabEl.hidden = isReplay;
+  }
+
   if (!hasServerFrames(telem)) {
     latestTelemetrySpectrum = null;
     if (currentInjectionMode === 'simulink' || currentInjectionMode === 'hardware') {
@@ -1264,7 +1282,11 @@ function handleTelemetryData(telem) {
 
     const injElem = document.getElementById('val-injected-name');
     if (injElem) {
-      injElem.textContent = (selectedPhase === 'ALL') ? 'SIMULINK BUS 5 (SHOWING L1)' : 'SIMULINK BUS 5';
+      if (isReplay) {
+        injElem.textContent = 'REPLAY: SEE THE RACK';
+      } else {
+        injElem.textContent = (selectedPhase === 'ALL') ? 'SIMULINK BUS 5 (SHOWING L1)' : 'SIMULINK BUS 5';
+      }
     }
     const featNote = document.getElementById('features-phase-note');
     if (featNote) {
@@ -1298,13 +1320,25 @@ function handleTelemetryData(telem) {
       const confPct = (p.confidence * 100.0).toFixed(1);
       const lblConf = document.getElementById('lbl-confidence');
       const barFill = document.getElementById('bar-confidence-fill');
-      if (lblConf) lblConf.textContent = `${confPct}%`;
-      if (barFill) barFill.style.width = `${confPct}%`;
+      if (lblConf) {
+        lblConf.textContent = isDomainMismatch ? `${confPct}% (not meaningful at 60 Hz)` : `${confPct}%`;
+        lblConf.style.color = isDomainMismatch ? '#8898a8' : 'var(--crt-green)';
+      }
+      if (barFill) {
+        barFill.style.width = `${confPct}%`;
+        barFill.style.background = isDomainMismatch ? '#5c6b7a' : 'var(--crt-green)';
+      }
     } else {
       const lblConf = document.getElementById('lbl-confidence');
       const barFill = document.getElementById('bar-confidence-fill');
-      if (lblConf) lblConf.textContent = '--';
-      if (barFill) barFill.style.width = '0%';
+      if (lblConf) {
+        lblConf.textContent = '--';
+        lblConf.style.color = 'var(--crt-green)';
+      }
+      if (barFill) {
+        barFill.style.width = '0%';
+        barFill.style.background = 'var(--crt-green)';
+      }
     }
 
     // Probability list: predicted class gets p.confidence, every other class shows "--" with width 0

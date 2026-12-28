@@ -5,10 +5,10 @@
 - **What it is not:** It is **not** a running Simulink model and **not** physical hardware.
 
 ## Starting the Server and Replay Rack
-Start the server with a separate database so `data/pq_events.db` stays clean, and set `PQD_HOP_SAMPLES=500` (250 is too heavy for a 4-core laptop):
+Start the server with a separate database so `data/pq_events.db` stays clean (without `PQD_EVENT_DB`, the demo writes into the tracked `data/pq_events.db`), and set `PQD_HOP_SAMPLES=500` (250 is too heavy for a 4-core laptop):
 
 ```bash
-PQD_DB_PATH=/tmp/pqd_demo.db PQD_HOP_SAMPLES=500 .venv/bin/python server.py
+PQD_EVENT_DB=/tmp/pqd_demo.db PQD_HOP_SAMPLES=500 .venv/bin/python server.py
 ```
 
 In a second terminal, start the replay rack:

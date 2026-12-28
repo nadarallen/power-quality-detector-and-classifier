@@ -37,3 +37,28 @@ def test_physical_status_before_prediction_in_html():
 def test_live_demo_doc_under_90_lines():
     lines = LIVE_DEMO_MD.read_text(encoding="utf-8").splitlines()
     assert 0 < len(lines) <= 90
+
+
+def test_replay_vs_simulink_card_and_domain_mismatch_confidence():
+    html = INDEX_HTML.read_text(encoding="utf-8")
+    js = APP_JS.read_text(encoding="utf-8")
+
+    # HTML has ids for title, model line, and matlab commands so JS can toggle them
+    assert 'id="simulink-card-title"' in html
+    assert 'id="simulink-model-line"' in html
+    assert 'id="simulink-matlab-commands"' in html
+
+    # Replay mode updates title, source line, hides MATLAB commands, and sets injected condition
+    assert "RECORDED WAVEFORMS (REPLAY)" in js
+    assert "Source: recorded IEEE 9-bus Simulink runs" in js
+    assert "simMatlabEl.hidden = isReplay;" in js
+    assert "REPLAY: SEE THE RACK" in js
+
+    # Switching back to real simulink restores original title, model line, and injected label
+    assert "IEEE 9-BUS SIMULINK ACTIVE" in js
+    assert "IEEE_9bus_PQD_HIL_R2025a.slx" in js
+    assert "SIMULINK BUS 5" in js
+
+    # Domain mismatch confidence shows "not meaningful at 60 Hz" and muted bar color
+    assert "not meaningful at 60 Hz" in js
+    assert "isDomainMismatch ? '#5c6b7a' : 'var(--crt-green)'" in js

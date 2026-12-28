@@ -362,8 +362,6 @@ def run_replay(
 
             window = select_window(windows_by_class, cls_name, rng)
             if cls_name in DISTURBANCE_CLASSES:
-                if cls_name not in disturbance_first_sent:
-                    disturbance_first_sent[cls_name] = clock_fn()
                 with state_lock:
                     prev = disturbance_seq_range.get(cls_name)
                     if prev is None:
@@ -382,6 +380,13 @@ def run_replay(
 
                 with state_lock:
                     seq_to_class[seq_num] = cls_name
+
+                if (
+                    chunk_offset == 0
+                    and cls_name in DISTURBANCE_CLASSES
+                    and cls_name not in disturbance_first_sent
+                ):
+                    disturbance_first_sent[cls_name] = clock_fn()
 
                 t0 = clock_fn()
                 resp = post_fn(base_url, chunk, seq_num, time.time())

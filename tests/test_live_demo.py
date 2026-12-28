@@ -77,6 +77,52 @@ def test_pacing_with_fake_clock_no_drift():
     assert abs((fake_now[0] - 100.0) - (60 * CHUNK_PERIOD_S + 0.002)) < 1e-6
 
 
+def test_disturbance_first_sent_recorded_after_pacing_wait(monkeypatch):
+    import demo.live_rack as lr
+
+    fake_now = [100.0]
+    post_times = []
+    captured = {}
+
+    def fake_clock():
+        return fake_now[0]
+
+    def fake_sleep(dt):
+        fake_now[0] += dt
+
+    def fake_post(base_url, chunk, seq_num, ts):
+        post_times.append((seq_num, fake_now[0]))
+        fake_now[0] += 0.002
+        return {"sequence_number": seq_num, "telemetry": {"phases": {"L1": {"classification": "Normal"}}}}
+
+    orig_compute = lr.compute_report_metrics
+
+    def spy_compute(**kwargs):
+        captured.update(kwargs["disturbance_first_sent"])
+        return orig_compute(**kwargs)
+
+    monkeypatch.setattr(lr, "compute_report_metrics", spy_compute)
+    windows = {cls: np.zeros((2, 1000, 3), dtype=np.float32) for cls in ALL_CLASSES}
+    run_replay(
+        base_url="http://127.0.0.1:8500",
+        windows_by_class=windows,
+        script_mode="all",
+        seconds=3.0,
+        seed=42,
+        report_path=None,
+        clock_fn=fake_clock,
+        sleep_fn=fake_sleep,
+        post_fn=fake_post,
+        listen_sse=False,
+    )
+    # First disturbance window starts at seq=4 (after Normal at seq 0..3); its POST time is after pacing sleep
+    assert captured, "Expected disturbance_first_sent to be populated"
+    first_seq = 4
+    expected_post_time = dict(post_times)[first_seq]
+    first_dist_time = min(captured.values())
+    assert abs(first_dist_time - expected_post_time) < 1e-9
+
+
 def test_compute_report_metrics_math():
     report = compute_report_metrics(
         chunks_sent=10,
