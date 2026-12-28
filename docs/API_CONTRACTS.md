@@ -2,7 +2,7 @@
 
 _Owner: architect, with changes approved by the coordinator. Extracted from the code on 2026-12-15 by a delegated read-only agent, at HEAD `393063c`. Line references point at that commit. The code is the source of truth until an ADR changes the contract. Updated 2026-12-26 from the T-003 review (`docs/progress/reviews/api-risks.md`), which has the current line numbers; the ones below are old._
 
-Base URL: `http://127.0.0.1:8500` (loopback by default; set `PQD_BIND_HOST` to expose on a network interface). Responses are JSON unless noted. There is **no authentication** and no `Access-Control-Allow-Origin` header. When bound to loopback, requests with a `Host` header other than `localhost`, `127.0.0.1`, or `[::1]` (any port) are rejected with `403`.
+Base URL: `http://127.0.0.1:8500` (loopback by default; set `PQD_BIND_HOST` to expose on a network interface). Server environment settings: `PQD_EVENT_DB` (SQLite event database path, default `data/pq_events.db`) and `PQD_HOP_SAMPLES` (sliding-window hop in samples, integer `50..1000`, default `1000`; a small hop costs one full analysis per hop, and the live demo uses `500`). Responses are JSON unless noted. There is **no authentication** and no `Access-Control-Allow-Origin` header. When bound to loopback, requests with a `Host` header other than `localhost`, `127.0.0.1`, or `[::1]` (any port) are rejected with `403`.
 
 All `POST` endpoints enforce (in order): `404` for unknown paths, `411` for missing `Content-Length`, `400` for non-numeric or negative `Content-Length`, `413` for payloads over 2 MiB, `415` if `Content-Type` is not `application/json`, and `400` for invalid UTF-8 JSON, non-finite numbers (`NaN`/`Infinity`/`-Infinity`), or non-object JSON values. Unexpected route errors return `500 {"error": "Internal server error"}` without tracebacks.
 
@@ -15,7 +15,7 @@ All `POST` endpoints enforce (in order): `404` for unknown paths, `411` for miss
 | GET | `/api/events/stats` | — | `{total_events: int, by_class: {cls: {count: int, avg_duration_ms: float}}, by_phase: {phase: int}}` | — | web |
 | GET | `/api/events/{id}` | path `event_id` | `PQEvent` | 404 `{error: "Event not found"}` | none |
 | GET | `/api/telemetry` | — | `Telemetry`. Before the first frame it holds placeholder phase values with `frames_processed: 0`. | — | web (app.js:949) |
-| GET | `/api/stream/telemetry` | `iterations: int (1..1000)` (optional) | SSE `data: <Telemetry>\n\n` every 0.5 s. With `iterations=N`, sends N messages 50 ms apart, then closes. | 400 `{"error": ...}` if `iterations` is not an integer in 1..1000 | web (EventSource, app.js:918), tests |
+| GET | `/api/stream/telemetry` | `iterations: int (1..1000)` (optional) | SSE `data: <Telemetry>\n\n` pushed immediately on each new frame (or every 0.5 s when idle). With `iterations=N`, sends N messages 50 ms apart, then closes. | 400 `{"error": ...}` if `iterations` is not an integer in 1..1000 | web (EventSource, app.js:918), tests |
 | GET | `/api/weights` | — | `{classes, scaler_mean, scaler_scale, weights}` | 404 `{error: "Weights not found"}` | web |
 | GET | `/api/weights/32` | — | contents of `model_weights_32.json` | 404 | tests |
 | GET | any other path | — | static file from `web/` | defaults of the standard library's `SimpleHTTPRequestHandler` | web |
@@ -132,6 +132,8 @@ Defined in `pipeline/realtime_pipeline.py:108-121`.
 | Field | Type and meaning |
 |---|---|
 | `timestamp` | float |
+| `processed_at` | float, server Unix seconds when the snapshot was produced |
+| `last_sequence_number` | int \| null, sequence number of the chunk that completed the window |
 | `sampling_rate` | float |
 | `device_id` | str |
 | `source_type` | str |

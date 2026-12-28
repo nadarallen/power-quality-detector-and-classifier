@@ -116,7 +116,26 @@ from dsp.acquisition_adapter import SimulationAdapter, MockHardwareAdapter, Hard
 from dsp.ring_buffer import MultiChannelRingBuffer
 from pipeline.realtime_pipeline import RealtimePQPipeline
 
-SHARED_EVENT_STORE = EventStore(os.path.join(BASE_DIR, 'data', 'pq_events.db'))
+def _parse_hop_samples() -> int:
+    raw = os.environ.get("PQD_HOP_SAMPLES", "").strip()
+    if not raw:
+        return 1000
+    try:
+        val = int(raw)
+    except ValueError as exc:
+        raise ValueError(
+            f"Invalid PQD_HOP_SAMPLES={raw!r}: must be a whole number from 50 to 1000"
+        ) from exc
+    if not (50 <= val <= 1000):
+        raise ValueError(
+            f"Invalid PQD_HOP_SAMPLES={raw!r}: must be a whole number from 50 to 1000"
+        )
+    return val
+
+
+PQD_HOP_SAMPLES = _parse_hop_samples()
+PQD_EVENT_DB = os.environ.get("PQD_EVENT_DB", "").strip() or os.path.join(BASE_DIR, 'data', 'pq_events.db')
+SHARED_EVENT_STORE = EventStore(PQD_EVENT_DB)
 
 PQD_SOURCE = os.environ.get("PQD_ACQUISITION_SOURCE", os.environ.get("SOURCE", "simulink")).lower()
 if PQD_SOURCE in ("mock_hardware", "mock", "hardware"):
@@ -127,7 +146,12 @@ else:
     ACTIVE_ADAPTER = SimulinkAdapter(device_id="SIMULINK_IEEE9BUS_BUS5", sampling_rate_hz=5000.0, nominal_frequency_hz=60.0)
 ACTIVE_ADAPTER.connect()
 
-SHARED_PIPELINE = RealtimePQPipeline(adapter=ACTIVE_ADAPTER, event_store=SHARED_EVENT_STORE, device_id="GRID_NODE_1")
+SHARED_PIPELINE = RealtimePQPipeline(
+    adapter=ACTIVE_ADAPTER,
+    event_store=SHARED_EVENT_STORE,
+    device_id="GRID_NODE_1",
+    hop_size=PQD_HOP_SAMPLES,
+)
 
 
 SOURCE_LOCK = threading.RLock()
@@ -188,6 +212,7 @@ def set_active_source(
             source_type=new_adapter.source_type,
             sampling_rate_hz=new_adapter.sampling_rate_hz,
             nominal_frequency_hz=new_adapter.nominal_frequency_hz,
+            hop_size=PQD_HOP_SAMPLES,
         )
         SHARED_PIPELINE.switch_source(new_adapter, new_ring_buffer)
         ACTIVE_ADAPTER = new_adapter
@@ -487,12 +512,12 @@ class PQDServerRequestHandler(SimpleHTTPRequestHandler):
                 return
             else:
                 try:
+                    last_seq = -1
                     while True:
-                        telem = SHARED_PIPELINE.get_latest_telemetry()
+                        telem, last_seq = SHARED_PIPELINE.wait_for_telemetry(last_seq, timeout=0.5)
                         msg = f"data: {json.dumps(telem)}\n\n"
                         self.wfile.write(msg.encode('utf-8'))
                         self.wfile.flush()
-                        time.sleep(0.5)
                 except (BrokenPipeError, ConnectionResetError, socket.error):
                     pass
                 return
@@ -641,7 +666,11 @@ class PQDServerRequestHandler(SimpleHTTPRequestHandler):
                             timestamp_utc=ts,
                             sequence_number=seq_num,
                         )
-                        events = SHARED_PIPELINE.ingest_samples(frame.phases, timestamp_utc=frame.timestamp_utc)
+                        events = SHARED_PIPELINE.ingest_samples(
+                            frame.phases,
+                            timestamp_utc=frame.timestamp_utc,
+                            sequence_number=frame.sequence_number,
+                        )
                     first_ch_len = len(frame.phases["L1"])
                     dom_status = "MODEL_DOMAIN_MISMATCH" if abs(nominal_frequency_hz - 50.0) > 2.0 else "MODEL_COMPATIBLE"
                     self._send_json({

@@ -38,6 +38,7 @@ class RealtimePQPipeline:
         on_event_callback: Optional[Callable[[PQEvent], None]] = None,
         on_frame_callback: Optional[Callable[[WaveformFrame, Dict[str, Any]], None]] = None,
         device_id: str = "PQ_ANALYZER_01",
+        hop_size: int = 1000,
     ):
         self.adapter = adapter
         self.ring_buffer = ring_buffer
@@ -45,6 +46,7 @@ class RealtimePQPipeline:
         self.on_event_callback = on_event_callback
         self.on_frame_callback = on_frame_callback
         self.device_id = device_id
+        self.hop_size = hop_size
         
         self.engine = ThreePhaseEventEngine(
             classifier_fn=None,  # Defaults to calibrated physics-informed classifier
@@ -55,6 +57,8 @@ class RealtimePQPipeline:
         self.frames_processed = 0
         self.total_events_detected = 0
         self._lock = threading.RLock()
+        self._telemetry_cond = threading.Condition()
+        self._telemetry_seq = 0
 
         self.last_frame_telemetry: Dict[str, Any] = self._build_initial_telemetry()
 
@@ -70,6 +74,8 @@ class RealtimePQPipeline:
         dom_status = "MODEL_DOMAIN_MISMATCH" if abs(f0 - 50.0) > 2.0 else "MODEL_COMPATIBLE"
         return {
             "timestamp": time.time(),
+            "processed_at": time.time(),
+            "last_sequence_number": None,
             "sampling_rate": fs,
             "sampling_rate_hz": fs,
             "nominal_frequency": f0,
@@ -112,8 +118,15 @@ class RealtimePQPipeline:
             self.frames_processed = 0
             self.total_events_detected = 0
             self.last_frame_telemetry = self._build_initial_telemetry()
+        with self._telemetry_cond:
+            self._telemetry_seq += 1
+            self._telemetry_cond.notify_all()
 
-    def process_frame(self, frame: WaveformFrame) -> List[PQEvent]:
+    def process_frame(
+        self,
+        frame: WaveformFrame,
+        last_sequence_number: Optional[int] = None,
+    ) -> List[PQEvent]:
         """
         Processes a single synchronized multi-channel WaveformFrame.
         Validates frame, passes to ThreePhaseEventEngine, saves and notifies.
@@ -179,6 +192,8 @@ class RealtimePQPipeline:
 
             telemetry_snapshot = {
                 "timestamp": frame.timestamp_utc,
+                "processed_at": time.time(),
+                "last_sequence_number": last_sequence_number,
                 "sampling_rate": frame.sampling_rate_hz,
                 "sampling_rate_hz": frame.sampling_rate_hz,
                 "nominal_frequency": frame.nominal_frequency_hz,
@@ -201,6 +216,10 @@ class RealtimePQPipeline:
                 },
             }
             self.last_frame_telemetry = telemetry_snapshot
+
+        with self._telemetry_cond:
+            self._telemetry_seq += 1
+            self._telemetry_cond.notify_all()
 
         # Persist completed events and notify using local values (note: ingest_samples holds self._lock across this call to preserve frame order across source switches, so a slow save delays telemetry reads and source switches)
         for evt in events:
@@ -226,7 +245,8 @@ class RealtimePQPipeline:
     def ingest_samples(
         self,
         samples: Dict[str, np.ndarray],
-        timestamp_utc: Optional[float] = None
+        timestamp_utc: Optional[float] = None,
+        sequence_number: Optional[int] = None,
     ) -> List[PQEvent]:
         """
         Ingests an arbitrary-length streaming chunk of samples into the ring buffer,
@@ -246,6 +266,7 @@ class RealtimePQPipeline:
                     source_type=getattr(self.adapter, "source_type", "stream") if self.adapter else "stream",
                     sampling_rate_hz=sampling_rate_hz,
                     nominal_frequency_hz=nominal_frequency_hz,
+                    hop_size=self.hop_size,
                 )
 
             self.ring_buffer.append_samples(samples, timestamp_utc=timestamp_utc)
@@ -255,7 +276,7 @@ class RealtimePQPipeline:
                 frame = self.ring_buffer.get_next_window()
                 if frame is None:
                     break
-                evts = self.process_frame(frame)
+                evts = self.process_frame(frame, last_sequence_number=sequence_number)
                 closed_events.extend(evts)
 
             return closed_events
@@ -280,3 +301,11 @@ class RealtimePQPipeline:
         """Returns the current state and operational telemetry."""
         with self._lock:
             return dict(self.last_frame_telemetry)
+
+    def wait_for_telemetry(self, last_seq: int, timeout: float = 0.5) -> tuple[Dict[str, Any], int]:
+        """Waits for a new telemetry snapshot or timeout, without holding self._lock."""
+        with self._telemetry_cond:
+            if self._telemetry_seq == last_seq:
+                self._telemetry_cond.wait(timeout=timeout)
+            current_seq = self._telemetry_seq
+        return self.get_latest_telemetry(), current_seq
