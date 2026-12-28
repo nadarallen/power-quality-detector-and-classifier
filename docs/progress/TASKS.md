@@ -3,9 +3,9 @@
 _Owner: coordinator. Read this first in every new session. Keep it short: detail goes in the linked files._
 
 ## Handoff (update before compaction, handoff, or the end of a session)
-- **Goal right now:** Software tasks T-002 to T-005, T-008, T-009, and T-009b are done. Next is the Phase 5 demo.
-- **Last verified state (2026-12-26):** The test suite passes 372 tests with 1 skipped (needs DAQ hardware).
-- **Next action:** Run the Phase 5 demo. Open tasks are T-006 and T-007 (hardware), T-010 (ADR), and T-011 (owner decision).
+- **Goal right now:** Software tasks T-002 to T-005, T-008, T-009, T-009b, and the Phase 5 software replay demo (dashboard + `docs/LIVE_DEMO.md`) are done.
+- **Last verified state (2026-12-28):** Phase 5 software replay dashboard, ordering/replay checks, and `docs/LIVE_DEMO.md` updated.
+- **Next action:** Run the Phase 5 software replay demo (`docs/LIVE_DEMO.md`). Open tasks are T-006 and T-007 (hardware), T-010 (ADR), T-011 (owner decision), and the MATLAB parts of Phase 5.
 - **Blockers:** none for software work. The hardware tasks (T-006, T-007) are blocked on choosing acquisition hardware; T-010 needs an ADR; T-011 needs a decision by the owner.
 - **Watch:** the tests write to the tracked `data/pq_events.db`; run `git restore data/pq_events.db` after them.
 
@@ -22,6 +22,7 @@ _Owner: coordinator. Read this first in every new session. Keep it short: detail
 | T-008 | Fix the API defects from T-003 (network exposure, input checks, false calibration flag) | backend-dev | server.py, pipeline/, storage/, tests/ | done | parts 1-3 + review fixes complete |
 | T-009 | Web page: fit small screens, show only measured results | frontend-dev | web/ | done | `web/` on this branch |
 | T-009b | Fix Math Sim DSP features and signal generator (`extractFeaturesDSP`, `synthesizePhaseSample`, `generateWaveform`) | frontend-dev | web/app.js, tests/web/math_sim_check.js, tests/test_web_math_sim.py | done | reviewed, fixes in |
+| T-012 | Phase 5 software replay dashboard & `docs/LIVE_DEMO.md` (MATLAB parts remain open) | frontend-dev | web/app.js, web/index.html, docs/LIVE_DEMO.md, RUNTHISPROJECT.md, docs/ROADMAP.md, docs/LIVE_MVP_PLAN.md, tests/test_web_telemetry.py | done | software replay UI + guide |
 | T-010 | Let the live server use the 60 Hz Phase 4C model for 60 Hz frames | architect, backend-dev | dsp/phase_processor.py | todo | needs an ADR |
 | T-011 | Firestore rules, a checked event schema and a real firmware or app connection | architect | firebase/, firmware/, mobile_app/ | todo | needs a decision by the owner |
 

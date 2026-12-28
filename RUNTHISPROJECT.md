@@ -90,6 +90,8 @@ http://localhost:8500
 - **32-Feature Parameter Matrix:** Instantaneous DSP metric values.
 - **Physical Event Logger:** Live logging of detected disturbances with timestamps and RMS nadirs.
 
+For the Phase 5 software replay demo (recorded 60 Hz IEEE 9-bus waveforms via `demo.live_rack`), see [docs/LIVE_DEMO.md](docs/LIVE_DEMO.md).
+
 ---
 
 ### Workflow 4: Run Simulink-to-Python Ingestion Bridge (Simulation Mode)

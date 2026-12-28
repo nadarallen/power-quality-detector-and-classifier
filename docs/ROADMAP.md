@@ -49,11 +49,11 @@
                            │
                            ▼
 ┌────────────────────────────────────────────────────────┐
-│  PHASE 5: Live Interactive Demonstration MVP           │  [PENDING]
-│  • Demo derivative Simulink model & PQD Rack           │
-│  • Interactive PQD Controller & MATLAB trigger         │
-│  • Sliding ring buffer & continuous streaming bridge   │
-│  • Live CRT oscilloscope & web telemetry dashboard     │
+│  PHASE 5: Live Interactive Demonstration MVP           │  [IN PROGRESS]
+│  • Software replay rack & live web dashboard (done)    │
+│  • Demo derivative Simulink model & PQD Rack (open)    │
+│  • Interactive PQD Controller & MATLAB trigger (open)  │
+│  • Continuous MATLAB streaming bridge (open)           │
 └──────────────────────────┬─────────────────────────────┘
                            │
                            ▼

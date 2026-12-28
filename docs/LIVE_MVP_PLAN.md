@@ -6,7 +6,7 @@
 **Authoritative Context:** Interactive 60-Hz WSCC IEEE 9-Bus Simulation & Streaming Telemetry  
 
 > [!IMPORTANT]
-> **Planning Document Notice:** This document specifies the planned architecture and control interfaces for Phase 5. The live interactive demonstration system is **NOT currently operational** during Phase 3/4 maintenance and will be implemented after final 60-Hz ML model validation.
+> **Planning Document Notice:** The software replay demo (`demo/live_rack.py`, `server.py`, and `web/`) is implemented; see `docs/LIVE_DEMO.md`. The MATLAB controller (`pqd_controller.m`), live Simulink demo model (`IEEE_9bus_PQD_LIVE_DEMO.slx`), and streaming bridge (`live_stream.m`) are not yet built, so Phase 5 remains open for the MATLAB parts.
 
 ---
 

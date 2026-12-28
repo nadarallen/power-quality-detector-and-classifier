@@ -1168,9 +1168,34 @@ function showWaitingForData(sourceName) {
 }
 
 // Update telemetry UI indicators
+function shouldAcceptTelemetry(nextTelem, prevTelem) {
+  if (!nextTelem) return false;
+  if (!prevTelem) return true;
+  if (typeof nextTelem.processed_at === 'number' && typeof prevTelem.processed_at === 'number') {
+    if (nextTelem.processed_at < prevTelem.processed_at) return false;
+    if (nextTelem.processed_at > prevTelem.processed_at) return true;
+  }
+  if (typeof nextTelem.frames_processed === 'number' && typeof prevTelem.frames_processed === 'number') {
+    if (nextTelem.frames_processed < prevTelem.frames_processed) return false;
+  }
+  return true;
+}
+
+function getTelemetryModeText(telem) {
+  if (!telem || !telem.source_type) return '';
+  const hwState = telem.hardware_state ? ` (${telem.hardware_state})` : '';
+  if (telem.device_id === 'REPLAY_IEEE9BUS') {
+    return `MODE: REPLAYING RECORDED SIMULINK WAVEFORMS${hwState}`;
+  }
+  return `MODE: ${telem.source_type.toUpperCase()}${hwState}`;
+}
+
+let lastTelemetryReceivedAt = 0;
+
 function handleTelemetryData(telem) {
-  if (!telem) return;
+  if (!shouldAcceptTelemetry(telem, lastTelemetry)) return;
   lastTelemetry = telem;
+  lastTelemetryReceivedAt = Date.now();
 
   // Always update total events, lamp-mode, status-mode-text
   if (telem.total_events !== undefined) {
@@ -1186,8 +1211,7 @@ function handleTelemetryData(telem) {
   if (telem.source_type && currentInjectionMode !== 'simulation' && currentInjectionMode !== 'dataset') {
     const modeEl = document.getElementById('status-mode-text');
     if (modeEl) {
-      const hwState = telem.hardware_state ? ` (${telem.hardware_state})` : '';
-      modeEl.textContent = `MODE: ${telem.source_type.toUpperCase()}${hwState}`;
+      modeEl.textContent = getTelemetryModeText(telem);
     }
   }
 
@@ -1249,8 +1273,11 @@ function handleTelemetryData(telem) {
 
     const predLabel = p.raw_model_prediction || p.classification;
     const predElem = document.getElementById('val-predicted-name');
+    const isDomainMismatch = p.domain_status === 'MODEL_DOMAIN_MISMATCH';
     if (predElem && predLabel) {
-      predElem.textContent = predLabel.toUpperCase();
+      predElem.textContent = isDomainMismatch
+        ? `${predLabel.toUpperCase()} (UNRELIABLE FOR 60 HZ)`
+        : predLabel.toUpperCase();
       const pColor = DISTURBANCE_COLORS[predLabel] || '#00ff66';
       predElem.style.borderColor = pColor;
       predElem.style.color = pColor;
@@ -1258,8 +1285,8 @@ function handleTelemetryData(telem) {
 
     const domainNote = document.getElementById('val-domain-note');
     if (domainNote) {
-      if (p.domain_status === 'MODEL_DOMAIN_MISMATCH') {
-        domainNote.textContent = 'This model was trained on 50 Hz signals, so its label is not reliable at 60 Hz. Use the grid check below.';
+      if (isDomainMismatch) {
+        domainNote.textContent = 'Physical status is shown first. This model was trained on 50 Hz signals, so its class label is unreliable for 60 Hz.';
         domainNote.hidden = false;
       } else {
         domainNote.hidden = true;
@@ -1345,8 +1372,15 @@ function handleTelemetryData(telem) {
     if (simChunks && telem.frames_processed !== undefined) {
       simChunks.textContent = telem.frames_processed;
     }
-    if (simTs && telem.timestamp) {
-      simTs.textContent = new Date(telem.timestamp * 1000).toLocaleTimeString();
+    if (simTs) {
+      const tsStr = telem.timestamp ? new Date(telem.timestamp * 1000).toLocaleTimeString() : '--';
+      if (typeof telem.processed_at === 'number' && Number.isFinite(telem.processed_at)) {
+        const procMs = telem.processed_at > 1e12 ? telem.processed_at : telem.processed_at * 1000;
+        const ageMs = Math.max(0, Math.round(Date.now() - procMs));
+        simTs.textContent = `${tsStr} (age ${ageMs} ms)`;
+      } else {
+        simTs.textContent = tsStr;
+      }
     }
 
     // Add live stream entry to Terminal Log if new frame arrived (using textContent, no innerHTML)
@@ -1476,6 +1510,39 @@ function handleTelemetryData(telem) {
 }
 
 // Initialize real-time Server-Sent Events (SSE) telemetry stream
+let sseConnected = false;
+let sseRetryDelayMs = 1000;
+let sseReconnectTimer = null;
+let pendingStreamTelem = null;
+let streamRafScheduled = false;
+
+function scheduleStreamTelemetry(telem) {
+  pendingStreamTelem = telem;
+  if (streamRafScheduled) return;
+  streamRafScheduled = true;
+  const raf = (typeof requestAnimationFrame === 'function')
+    ? requestAnimationFrame
+    : (fn) => setTimeout(fn, 16);
+  raf(() => {
+    streamRafScheduled = false;
+    if (pendingStreamTelem) {
+      const latest = pendingStreamTelem;
+      pendingStreamTelem = null;
+      handleTelemetryData(latest);
+    }
+  });
+}
+
+function scheduleSseReconnect() {
+  if (sseReconnectTimer) return;
+  const delay = sseRetryDelayMs;
+  sseRetryDelayMs = Math.min(10000, sseRetryDelayMs * 2);
+  sseReconnectTimer = setTimeout(() => {
+    sseReconnectTimer = null;
+    initTelemetryStream();
+  }, delay);
+}
+
 function initTelemetryStream() {
   if (window.EventSource) {
     try {
@@ -1483,28 +1550,36 @@ function initTelemetryStream() {
         sseTelemetrySource.close();
       }
       sseTelemetrySource = new EventSource('/api/stream/telemetry');
+      sseTelemetrySource.onopen = function() {
+        sseConnected = true;
+        sseRetryDelayMs = 1000;
+      };
       sseTelemetrySource.onmessage = function(event) {
         try {
           const telem = JSON.parse(event.data);
-          handleTelemetryData(telem);
+          scheduleStreamTelemetry(telem);
         } catch (e) {
           // ignore malformed frame
         }
       };
       sseTelemetrySource.onerror = function() {
+        sseConnected = false;
         if (sseTelemetrySource) {
           sseTelemetrySource.close();
           sseTelemetrySource = null;
         }
+        scheduleSseReconnect();
       };
     } catch (e) {
-      // EventSource unsupported/error
+      sseConnected = false;
+      scheduleSseReconnect();
     }
   }
 }
 
-// 3-Phase Server Telemetry Poller (HTTP Fallback)
+// 3-Phase Server Telemetry Poller (HTTP Fallback, paused while SSE stream works)
 async function pollThreePhaseTelemetry() {
+  if (sseConnected) return;
   try {
     const res = await fetch('/api/events/stats');
     if (res.ok) {
@@ -1522,6 +1597,18 @@ async function pollThreePhaseTelemetry() {
     // Graceful offline fallback
   }
 }
+
+// Mark "no new data" when nothing arrived for 2 s
+setInterval(() => {
+  if (currentInjectionMode !== 'simulink' && currentInjectionMode !== 'hardware') return;
+  if (lastTelemetryReceivedAt > 0 && (Date.now() - lastTelemetryReceivedAt) > 2000) {
+    const simStatus = document.getElementById('simulink-stream-status');
+    if (simStatus) {
+      simStatus.textContent = 'no new data';
+      simStatus.style.color = 'var(--crt-amber)';
+    }
+  }
+}, 500);
 
 // Poll telemetry every 2 seconds as fallback
 setInterval(pollThreePhaseTelemetry, 2000);
