@@ -1,6 +1,6 @@
 # UI Polish Review
 
-Verdict: PASS WITH FIXES
+Verdict: PASS
 
 ## Findings
 
@@ -36,3 +36,13 @@ Verdict: PASS WITH FIXES
 - **Text contrast:** Normal (`#e1e7ec` on `#181b1e` / `#1e2226`) and hover (`#fff` on `#2f3740` / `#2c333a`, `web/styles.css:361-365, 416-419`) exceed 4.5:1. However, `.btn-primary:disabled` (`#7a8694` on `#22272c`, `web/styles.css:1212-1220`) is ~4.06:1 (< 4.5:1), and `.injection-fieldset:disabled` (`opacity: 0.55`, `web/styles.css:907-909`) further lowers contrast.
 - **Responsive order & controls:** Below 1200 px (`web/styles.css:1155-1169`), `.console-grid` orders Scope (`1`) -> Validation (`2`) -> Controls (`3`). Controls use plain labels.
 - **Tests:** `tests/web/state_check.js` exercises `deriveConnectionState`, `applyConnectionState`, `setInjectionMode`, and `logExperimentEvent` in a `vm` stub; it does not test CSS/layout or `renderTelemetry` log capping. (`node` not in allowed commands; unverified.)
+
+## Last look
+
+- **Disabled control contrast — Fixed:** `.btn-primary:disabled` (`web/styles.css:1213-1221`) now uses `#a3afbb` on `#22272c` (~6.65:1), and `.injection-fieldset:disabled` (`web/styles.css:907-910`) raised `opacity` from `0.55` to `0.8` (~4.8:1 when composited over `#1e2226`), both above 4.5:1.
+- **Log row limit — Fixed:** `MAX_LOG_ROWS = 200` (`web/app.js:36`) is enforced in `addLogRow` (`web/app.js:656-666`), which is called by both `logExperimentEvent` (`web/app.js:652`) and `renderTelemetry` (`web/app.js:1732`).
+- **Frame freshness & ordering (`web/app.js:1270-1281, 1413-1444`):**
+  - **Page opened late:** `handleTelemetryData` (`web/app.js:1436-1439`) initializes `lastTelemetryReceivedAt` to `Math.min(Date.now(), processedMs)` when `lastTelemetry` is null, so an old frame is marked `stale` rather than `live`.
+  - **Mode or phase switched:** `redrawLastFrame` (`web/app.js:1427-1430`) calls `renderTelemetry(lastTelemetry)` and `applyCurrentConnectionState()` without refreshing `lastTelemetryReceivedAt` or `serverReachable`.
+  - **Stream reconnected:** `isNewFrame` (`web/app.js:1413-1415`) requires `processed_at` or `frames_processed` to change, so repeated frames do not refresh `lastTelemetryReceivedAt`.
+  - **Server restarted counting from 1:** `shouldAcceptTelemetry` (`web/app.js:1273-1276`) accepts any frame with `processed_at > prev.processed_at` even if `frames_processed` resets to 1 (a new frame would only be ignored if `processed_at` were absent and `frames_processed` decreased).
