@@ -1,10 +1,12 @@
 # AI-Based Real-Time Power Quality Disturbance Classification Using Machine Learning with IEEE 9-Bus Simulation
 
+> **Where the code is:** this page describes the newest version, on the [`t3/pqd-phase5-demo`](https://github.com/nadarallen/power-quality-detector-and-classifier/tree/t3/pqd-phase5-demo) branch. The `main` branch still has an earlier version, so check out that branch to run what you see here.
+
 > **Current Lifecycle Phase:** Phase 4 — Proper 60-Hz ML Implementation & Evaluation (**COMPLETE**)  
-> **Next Engineering Phase:** Phase 5 — Live Simulink Demonstration MVP (**PENDING**)  
+> **Next Engineering Phase:** Phase 5 — Live Simulink Demonstration MVP (**SOFTWARE REPLAY BUILT**, MATLAB parts not built)  
 > **Optional Extension:** Phase 6 — Embedded ESP32 Hardware-in-the-Loop Deployment (**FUTURE / OPTIONAL**)  
 >
-> [![Tests](https://img.shields.io/badge/tests-323%20passed-brightgreen.svg)](tests/)
+> [![Tests](https://img.shields.io/badge/tests-386%20passed-brightgreen.svg)](tests/)
 > [![Sampling](https://img.shields.io/badge/sampling-5%20kHz%20%7C%20200%20ms-blue.svg)](dsp/)
 > [![Grid](https://img.shields.io/badge/grid-WSCC%2060%20Hz%20IEEE%209--bus-orange.svg)](IEEE_9bus/)
 > [![Classes](https://img.shields.io/badge/classes-8%20disturbances%20audited-success.svg)](data/ieee9bus_60hz/)
@@ -15,6 +17,61 @@
 ## Project Context
 
 This is my 2026 college major project (Allen Nadar). I built the IEEE 9-bus simulation model in MATLAB/Simulink, generated the disturbance datasets from it, and built the machine learning pipeline that detects and classifies the disturbances.
+
+---
+
+## Screenshots
+
+**Live web dashboard** (`server.py`): a recorded sag from the IEEE 9-bus model is replayed and the grid check flags it.
+
+![Live dashboard with three-phase waveforms, a red DISTURBANCE DETECTED badge and the measured values](docs/images/dashboard-live.png)
+
+| Stream stopped: old values are marked, never shown as live | Built-in 50 Hz simulator: inject a disturbance and classify it | Phone |
+|---|---|---|
+| ![Dashboard with a NO LIVE DATA banner and a dimmed last frame](docs/images/dashboard-stopped.png) | ![Dashboard in Math Sim mode with an injected voltage sag classified as sag](docs/images/dashboard-simulator.png) | <img src="docs/images/dashboard-phone.png" width="260" alt="Dashboard on a phone during a detected disturbance"> |
+
+**Research dashboard** (`app.py`): browse the recorded 60 Hz dataset and run the 60 Hz model on it.
+
+![Streamlit dashboard with a harmonics waveform, prediction probabilities and the 32-feature table](docs/images/research-dashboard.png)
+
+---
+
+## How It Works
+
+The supply voltage of a power grid should be a clean, steady wave. Faults, motors and electronics disturb it: the voltage drops (sag), rises (swell), disappears (interruption), or gets distorted (harmonics, flicker, notches, transients). This project recognises those disturbances from the waveform alone.
+
+```mermaid
+flowchart LR
+    Sim["IEEE 9-bus model<br/>(MATLAB/Simulink)"] -->|"recorded waveforms"| Data[("Dataset<br/>60 Hz, 8 classes")]
+    Data --> Rack["Replay rack"]
+    Data --> Research["Research dashboard<br/>(app.py, 60 Hz model)"]
+    Rack -->|"50 ms of samples at a time"| Server["Server<br/>(server.py)"]
+    Server --> Feat["32 measured<br/>features per phase"]
+    Feat --> Grid["Grid check<br/>(fixed limits)"]
+    Feat --> Model["Neural network<br/>(50 Hz model)"]
+    Grid --> Live["Live dashboard"]
+    Model --> Live
+    Server --> Events[("Event log<br/>SQLite")]
+```
+
+1. **Simulate.** A Simulink model of a grid with 3 generators and 9 buses is disturbed on purpose. The three phase voltages at bus 5 are recorded.
+2. **Sample.** The waves are stored at 5,000 samples per second. The program looks at 0.2 seconds (1,000 samples) at a time.
+3. **Measure.** Each window becomes 32 numbers per phase, such as effective voltage, peak, distortion and the strength of each harmonic. A few basic ones were compared with MATLAB on a normal signal.
+4. **Classify.** A small neural network turns the 32 numbers into one of 8 classes: normal or one of 7 disturbances. The 60 Hz model gets 99.92 % right on test data it had never seen. All of that data is simulated.
+5. **Check with physics.** The live server also compares voltage, distortion and frequency with fixed limits. This grid check does not use the neural network. It finds interruptions, harmonics, notches and some sags, but it misses swells, flicker and transients.
+6. **Show and store.** The live dashboard gets every result as it happens. Each event is saved with its start, length and phases.
+
+There are two dashboards. The **research dashboard** runs the 60 Hz model on the recorded dataset. The **live dashboard** shows the stream, but still uses an older 50 Hz model, so its class name is not reliable for this data. Its grid check is, within the limits named in step 5.
+
+| Part | What it does | Code |
+|---|---|---|
+| Grid model | Simulink model and disturbance scripts | `IEEE_9bus/`, `scripts/` |
+| Signal processing | Windows, the 32 features, event tracking | `dsp/` |
+| Pipeline | Runs each window through measuring, checking and saving | `pipeline/` |
+| Models | Training, comparison and the saved weights | `ml/`, `experiments/` |
+| Server and live page | HTTP API, live stream, web page | `server.py`, `web/` |
+| Demo | Replays recorded waveforms from the keyboard | `demo/` |
+| Research dashboard | Streamlit page | `app.py`, `dashboard_backend.py` |
 
 ---
 
@@ -113,12 +170,12 @@ The project has completed physical electromagnetic modeling, dataset generation,
   [PHASE 2: 60-HZ DSP & INTEGRATION BRIDGE] --------------> COMPLETE (Gates 3B, 3C)
   [PHASE 3: PHYSICAL 8-CLASS DATASET & QUALITY AUDITS] --> COMPLETE (Gates 3D - 3X)
   [PHASE 4: PROPER 60-HZ MACHINE LEARNING TRAINING] -----> COMPLETE (Gates 4A - 4D)
-  [PHASE 5: LIVE SIMULINK DEMONSTRATION MVP] ------------> FUTURE
+  [PHASE 5: LIVE SIMULINK DEMONSTRATION MVP] ------------> SOFTWARE REPLAY BUILT
   [PHASE 6: EMBEDDED ESP32 HIL EXTENSION] ---------------> FUTURE / OPTIONAL
 ```
 
 - **Phase 4 (Proper 60-Hz ML):** COMPLETE. Trajectory-grouped dataset splitting (zero leakage), train-only scaler fitting, multi-model benchmarking (5 classifiers), hyperparameter tuning, and independent evaluation on locked test partition (99.92% accuracy, 99.93% macro F1).
-- **Phase 5 (Live Demo MVP):** Derivative live Simulink model (`IEEE_9bus_PQD_LIVE_DEMO.slx`), programmatic MATLAB trigger API (`pqd.sag(...)`, etc.), Simulink interactive controls, and streaming CRT dashboard.
+- **Phase 5 (Live Demo MVP):** Built: a tool that replays recorded Simulink waveforms in real time, a server that pushes each frame, and the live web dashboard ([guide](https://github.com/nadarallen/power-quality-detector-and-classifier/blob/t3/pqd-phase5-demo/docs/LIVE_DEMO.md)). Not built yet, needs MATLAB: derivative live Simulink model (`IEEE_9bus_PQD_LIVE_DEMO.slx`), programmatic MATLAB trigger API (`pqd.sag(...)`, etc.), Simulink interactive controls, and streaming CRT dashboard.
 - **Phase 6 (Embedded HIL Extension):** Microcontroller ADC sampling and firmware inference on ESP32 hardware.
 
 ---
@@ -175,6 +232,8 @@ power-quality-detector-and-classifier/
 │   │   └── transient/             # 1,152 frames, high-frequency RLC switching (.npz, .csv)
 │   └── pq_events.db               # SQLite database for event persistence
 │
+├── demo/                          # Live demo: replays recorded waveforms (live_rack.py)
+│
 ├── dsp/                           # Digital Signal Processing subsystem
 │   ├── enhanced_features.py       # Authoritative 32-feature extraction engine
 │   ├── waveform_generator.py      # IEEE 1159 / 519 synthetic disturbance generator
@@ -206,7 +265,7 @@ power-quality-detector-and-classifier/
 ├── scripts/                       # Dataset generators, validators, and audit scripts
 │   ├── generate_ieee_waveform_graphs.py # Publication-quality standards-annotated waveform generator
 │   └── verify_dataset_freeze.py   # Cryptographic dataset manifest auditor
-├── tests/                         # Complete automated test suite (323 passed)
+├── tests/                         # Complete automated test suite (386 passed)
 ├── web/                           # Live laboratory oscilloscope dashboard UI
 │
 ├── firmware/                      # Optional Phase 6 ESP32 C++ firmware (PlatformIO)
@@ -217,7 +276,27 @@ power-quality-detector-and-classifier/
 
 ---
 
-## 6. Interactive Power Quality Research Dashboard
+## 6. Dashboards
+
+### 6.1 Live web dashboard and demo
+
+Shows three-phase waveforms, a physical grid check, the model's label, measured features and a log you can export as CSV. It works on phones, loads nothing from the internet and says clearly when it is waiting, live, stopped or offline.
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+
+# Terminal 1: the server (this computer only), with a separate demo database
+PQD_EVENT_DB=/tmp/pqd_demo.db PQD_HOP_SAMPLES=500 .venv/bin/python server.py
+
+# Terminal 2: replay recorded waveforms; keys 0 to 7 inject a disturbance, q quits
+.venv/bin/python -m demo.live_rack
+```
+
+Then open <http://127.0.0.1:8500>. The full walkthrough is in [docs/LIVE_DEMO.md](https://github.com/nadarallen/power-quality-detector-and-classifier/blob/t3/pqd-phase5-demo/docs/LIVE_DEMO.md).
+
+> **Known limit:** the live server still runs the older 50 Hz model, so its class label is not reliable for this 60 Hz data, and the page says so. Watch the grid check instead. It catches interruptions, harmonics, notches and some sags, but misses swells, flicker and transients.
+
+### 6.2 Research dashboard
 
 The repository includes a modern, interactive Streamlit research platform ([`app.py`](app.py)) demonstrating power-quality disturbance detection and classification across two operational modes:
 
@@ -279,11 +358,11 @@ pytest -v
 ```
 
 **Test Execution Results:**
-- **Total Tests:** 324
-- **Passed:** 323
+- **Total Tests:** 387
+- **Passed:** 386
 - **Skipped:** 1 (needs physical DAQ hardware)
 - **Failed:** 0
-- Checked December 26, 2026 in a fresh Linux clone with Python 3.12.
+- Checked December 29, 2026 on Linux with Python 3.12. The page logic has its own checks: `for f in tests/web/*.js; do node "$f"; done`.
 
 **Which accuracy figure belongs to which model:**
 
