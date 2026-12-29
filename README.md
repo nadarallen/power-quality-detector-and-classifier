@@ -191,6 +191,8 @@ power-quality-detector-and-classifier/
 │   │   └── transient/             # 1,152 frames, high-frequency RLC switching (.npz, .csv)
 │   └── pq_events.db               # SQLite database for event persistence
 │
+├── demo/                          # Live demo: replays recorded waveforms (live_rack.py)
+│
 ├── dsp/                           # Digital Signal Processing subsystem
 │   ├── enhanced_features.py       # Authoritative 32-feature extraction engine
 │   ├── waveform_generator.py      # IEEE 1159 / 519 synthetic disturbance generator

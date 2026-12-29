@@ -151,7 +151,7 @@ def render_mode_a():
     with m2:
         st.metric("Partition Split", meta["split"].upper())
     with m3:
-        st.metric("Phase A Classified", f"{pred_res_a['predicted_class']} ({pred_res_a['confidence']*100:.1f}%)")
+        st.metric(f"Phase A Classified ({pred_res_a['confidence']*100:.1f}%)", pred_res_a["predicted_class"])
     with m4:
         st.metric("Frame ID", meta["frame_id"][:16])
 
