@@ -53,6 +53,7 @@ const getOrCreateEl = (key) => {
       addEventListener() {},
       querySelector: () => null,
       prepend() {},
+      lastElementChild: { remove() {} },
       getContext: () => null,
     };
   }
@@ -191,5 +192,12 @@ vm.runInContext(`
   handleTelemetryData(old);
 `, context);
 assert.equal(elements['#val-result-banner'].textContent, 'NO LIVE DATA');
+
+// 14. The log keeps at most 200 rows, and the count matches
+vm.runInContext(`
+  for (let i = 100; i < 350; i++) handleTelemetryData({ ...lastTelemetry, processed_at: undefined, frames_processed: i });
+`, context);
+assert.equal(vm.runInContext('experimentLog.length', context), 200);
+assert.equal(elements['#log-count'].textContent, '200 windows');
 
 console.log('state_check.js: all assertions passed');

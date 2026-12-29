@@ -905,7 +905,7 @@ body {
 }
 
 .injection-fieldset:disabled {
-  opacity: 0.55;
+  opacity: 0.8;
   cursor: not-allowed;
 }
 
@@ -1214,7 +1214,7 @@ h2.terminal-title {
 fieldset:disabled .btn-primary {
   background: #22272c;
   border-color: #3c454e;
-  color: #7a8694;
+  color: #a3afbb;
   box-shadow: none;
   cursor: not-allowed;
   transform: none;

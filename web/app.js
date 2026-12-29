@@ -1394,6 +1394,8 @@ function applyConnectionState(state, now = Date.now()) {
       simStatus.textContent = effectiveState === 'offline' ? 'OFFLINE' : 'no new data';
       simStatus.style.color = effectiveState === 'offline' ? '#9aa7b4' : 'var(--crt-amber)';
     }
+    const simTs = document.getElementById('simulink-last-ts');
+    if (simTs) simTs.textContent = formatTimeHMS(lastTelemetryReceivedAt);
     const statusBadge = document.getElementById('bus-system-status');
     if (statusBadge) {
       statusBadge.textContent = effectiveState === 'offline' ? 'OFFLINE' : 'STALE';
