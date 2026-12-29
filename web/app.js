@@ -815,6 +815,12 @@ function setInjectionMode(mode, notifyServer = true, isUserAction = true) {
     }
   }
 
+  const isExternal = (mode === 'simulink' || mode === 'hardware');
+  const fieldset = document.getElementById('injection-fieldset');
+  if (fieldset) fieldset.disabled = isExternal;
+  const lockNote = document.getElementById('replay-lock-note');
+  if (lockNote) lockNote.hidden = !isExternal;
+
   if (mode === 'simulink' || mode === 'hardware') {
     if (lastTelemetry && hasServerFrames(lastTelemetry)) {
       handleTelemetryData(lastTelemetry);
@@ -883,9 +889,15 @@ function resizeCanvas() {
   if (!canvas || !canvas.parentElement) return;
   const w = canvas.parentElement.clientWidth;
   const h = canvas.parentElement.clientHeight;
-  if (canvas.width !== w || canvas.height !== h) {
-    canvas.width = w;
-    canvas.height = h;
+  const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) ? window.devicePixelRatio : 1;
+  const targetW = Math.floor(w * dpr);
+  const targetH = Math.floor(h * dpr);
+  if (canvas.width !== targetW || canvas.height !== targetH) {
+    canvas.width = targetW;
+    canvas.height = targetH;
+  }
+  if (ctx && typeof ctx.setTransform === 'function') {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
 }
 
@@ -902,8 +914,17 @@ function startAnimationLoop() {
 
 function drawScopeScreen() {
   if (!ctx || !canvas) return;
-  const w = canvas.width;
-  const h = canvas.height;
+  const w = canvas.clientWidth || canvas.width;
+  const h = canvas.clientHeight || canvas.height;
+  const isExternalMode = (currentInjectionMode === 'simulink' || currentInjectionMode === 'hardware');
+  const connState = isExternalMode
+    ? deriveConnectionState({
+        serverReachable,
+        hasFrame: Boolean(lastTelemetry && hasServerFrames(lastTelemetry)),
+        lastFrameAt: lastTelemetryReceivedAt,
+        now: Date.now()
+      })
+    : 'live';
 
   // 1. CRT Screen Background
   ctx.fillStyle = '#031008';
@@ -941,11 +962,45 @@ function drawScopeScreen() {
   ctx.lineTo(w / 2, h);
   ctx.stroke();
 
+  // Axis labels (12px) and nominal ±1.0 pu reference lines
+  ctx.font = '12px ui-monospace, monospace';
+  ctx.fillStyle = 'rgba(154, 167, 180, 0.85)';
+  ctx.fillText('pu', 8, 16);
+  ctx.fillText(scopeDisplayMode === 'time' ? 'ms' : 'Hz', w - 26, h - 8);
+
+  if (connState === 'waiting') {
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#ffaa00';
+    ctx.font = 'bold 14px ui-monospace, monospace';
+    ctx.fillText('Waiting for the first frame', w / 2, h / 2 - 10);
+    ctx.fillStyle = '#9aa7b4';
+    ctx.font = '12px ui-monospace, monospace';
+    ctx.fillText('.venv/bin/python -m demo.live_rack', w / 2, h / 2 + 14);
+    ctx.textAlign = 'left';
+    return;
+  }
+
+  if (connState === 'stale' || connState === 'offline') {
+    ctx.globalAlpha = 0.35;
+  }
+
   if (scopeDisplayMode === 'time') {
     // --- OSCILLOSCOPE TIME DOMAIN TRACE ---
     const points = 300;
     const centerY = h / 2;
     const scaleY = (h / 3) / voltsPerDiv;
+
+    // Nominal ±1.0 pu reference
+    ctx.save();
+    ctx.setLineDash([4, 4]);
+    ctx.strokeStyle = 'rgba(225, 231, 236, 0.2)';
+    ctx.beginPath();
+    ctx.moveTo(0, centerY - scaleY);
+    ctx.lineTo(w, centerY - scaleY);
+    ctx.moveTo(0, centerY + scaleY);
+    ctx.lineTo(w, centerY + scaleY);
+    ctx.stroke();
+    ctx.restore();
 
     function drawTrace(waveform, strokeColor) {
       if (!waveform || waveform.length === 0) return;
@@ -1041,11 +1096,20 @@ function drawScopeScreen() {
 
       // Freq label
       ctx.fillStyle = '#88a0b0';
-      ctx.font = '10px JetBrains Mono';
+      ctx.font = '12px ui-monospace, monospace';
       ctx.fillText(`${Math.round(freq)}Hz`, x, h - 5);
       ctx.fillStyle = '#00e5ff';
     });
     ctx.shadowBlur = 0;
+  }
+
+  ctx.globalAlpha = 1.0;
+  if (connState === 'stale' || connState === 'offline') {
+    ctx.textAlign = 'center';
+    ctx.fillStyle = connState === 'stale' ? '#ffaa00' : '#c9d1d9';
+    ctx.font = 'bold 14px ui-monospace, monospace';
+    ctx.fillText('LAST FRAME', w / 2, h / 2 - 6);
+    ctx.textAlign = 'left';
   }
 }
 
@@ -1191,11 +1255,105 @@ function getTelemetryModeText(telem) {
 }
 
 let lastTelemetryReceivedAt = 0;
+let serverReachable = true;
+let lastConnectionState = null;
+
+function formatTimeHMS(tsMs) {
+  if (!tsMs || tsMs <= 0) return '--:--:--';
+  const d = new Date(tsMs);
+  return d.toTimeString().slice(0, 8);
+}
+
+function deriveConnectionState({ serverReachable: reachable, hasFrame, lastFrameAt, now }) {
+  if (!reachable) return 'offline';
+  if (!hasFrame) return 'waiting';
+  if (typeof lastFrameAt === 'number' && lastFrameAt > 0 && (now - lastFrameAt) > 2000) {
+    return 'stale';
+  }
+  return 'live';
+}
+
+function applyConnectionState(state, now = Date.now()) {
+  const isExternalMode = (currentInjectionMode === 'simulink' || currentInjectionMode === 'hardware');
+  const effectiveState = isExternalMode ? state : 'live';
+
+  const banner = document.getElementById('connection-banner');
+  const bannerText = document.getElementById('connection-banner-text');
+  const bannerDetail = document.getElementById('connection-banner-detail');
+  const stateChanged = (effectiveState !== lastConnectionState);
+
+  if (banner) banner.setAttribute('data-state', effectiveState);
+  if (stateChanged) {
+    lastConnectionState = effectiveState;
+    if (bannerText && bannerDetail) {
+      if (effectiveState === 'waiting') {
+        bannerText.textContent = 'Waiting for the first frame';
+        bannerDetail.textContent = 'Run .venv/bin/python -m demo.live_rack to stream recorded waveforms.';
+      } else if (effectiveState === 'stale') {
+        bannerText.textContent = 'NO LIVE DATA';
+        bannerDetail.textContent = `last frame ${formatTimeHMS(lastTelemetryReceivedAt)}`;
+      } else if (effectiveState === 'offline') {
+        bannerText.textContent = 'NO LIVE DATA — Server not reachable, trying again';
+        bannerDetail.textContent = lastTelemetryReceivedAt > 0
+          ? `last frame ${formatTimeHMS(lastTelemetryReceivedAt)}`
+          : 'Waiting for server on port 8500';
+      } else {
+        bannerText.textContent = 'Live stream active';
+        bannerDetail.textContent = '';
+      }
+    }
+  }
+
+  // Update lamps honestly
+  const lampSys = document.getElementById('lamp-sys');
+  const lampSysText = document.getElementById('lamp-sys-text');
+  const lampAdc = document.getElementById('lamp-adc');
+  const lampAdcText = document.getElementById('lamp-adc-text');
+  const lampModel = document.getElementById('lamp-model');
+  const lampMode = document.getElementById('lamp-mode');
+
+  if (lampSys && lampSysText) {
+    lampSys.className = `lamp-led ${effectiveState === 'offline' ? 'grey' : 'green'}`;
+    lampSysText.textContent = effectiveState === 'offline' ? 'SERVER: OFFLINE' : 'SERVER: ONLINE';
+  }
+  if (lampAdc && lampAdcText) {
+    const rateKnown = (effectiveState === 'live');
+    lampAdc.className = `lamp-led ${rateKnown ? 'cyan' : 'grey'}`;
+    lampAdcText.textContent = rateKnown ? 'RATE: 5 kHz' : 'RATE: --';
+  }
+  if (lampModel) {
+    lampModel.className = `lamp-led ${effectiveState === 'offline' ? 'grey' : 'green'}`;
+  }
+  if (lampMode) {
+    lampMode.className = `lamp-led ${
+      effectiveState === 'live' ? 'green' : (effectiveState === 'offline' ? 'grey' : 'amber')
+    }`;
+  }
+
+  if (isExternalMode && (effectiveState === 'stale' || effectiveState === 'offline')) {
+    const simStatus = document.getElementById('simulink-stream-status');
+    if (simStatus) {
+      simStatus.textContent = effectiveState === 'offline' ? 'OFFLINE' : 'no new data';
+      simStatus.style.color = effectiveState === 'offline' ? '#9aa7b4' : 'var(--crt-amber)';
+    }
+    const statusBadge = document.getElementById('bus-system-status');
+    if (statusBadge) {
+      statusBadge.textContent = effectiveState === 'offline' ? 'OFFLINE' : 'STALE';
+      statusBadge.style.background = '#30363d';
+    }
+    const valBanner = document.getElementById('val-result-banner');
+    if (valBanner) {
+      valBanner.className = 'result-banner waiting';
+      valBanner.textContent = 'NO LIVE DATA';
+    }
+  }
+}
 
 function handleTelemetryData(telem) {
   if (!shouldAcceptTelemetry(telem, lastTelemetry)) return;
   lastTelemetry = telem;
   lastTelemetryReceivedAt = Date.now();
+  serverReachable = true;
 
   // Always update total events, lamp-mode, status-mode-text
   if (telem.total_events !== undefined) {
@@ -1219,6 +1377,11 @@ function handleTelemetryData(telem) {
   const simTitleEl = document.getElementById('simulink-card-title');
   if (simTitleEl) {
     simTitleEl.textContent = isReplay ? 'RECORDED WAVEFORMS (REPLAY)' : 'IEEE 9-BUS SIMULINK ACTIVE';
+    const simulinkBtn = document.getElementById('mode-simulink-btn');
+    if (simulinkBtn) {
+      simulinkBtn.textContent = isReplay ? 'Recorded Simulink (Replay)' : 'MATLAB Simulink (IEEE 9-Bus)';
+    }
+    applyConnectionState('live');
   }
   const simModelEl = document.getElementById('simulink-model-line');
   if (simModelEl) {
@@ -1586,7 +1749,14 @@ function initTelemetryStream() {
       sseTelemetrySource = new EventSource('/api/stream/telemetry');
       sseTelemetrySource.onopen = function() {
         sseConnected = true;
+        serverReachable = true;
         sseRetryDelayMs = 1000;
+        applyConnectionState(deriveConnectionState({
+          serverReachable,
+          hasFrame: Boolean(lastTelemetry && hasServerFrames(lastTelemetry)),
+          lastFrameAt: lastTelemetryReceivedAt,
+          now: Date.now()
+        }));
       };
       sseTelemetrySource.onmessage = function(event) {
         try {
@@ -1598,10 +1768,12 @@ function initTelemetryStream() {
       };
       sseTelemetrySource.onerror = function() {
         sseConnected = false;
+        serverReachable = false;
         if (sseTelemetrySource) {
           sseTelemetrySource.close();
           sseTelemetrySource = null;
         }
+        applyConnectionState('offline');
         scheduleSseReconnect();
       };
     } catch (e) {
@@ -1624,24 +1796,30 @@ async function pollThreePhaseTelemetry() {
 
     const telemRes = await fetch('/api/telemetry');
     if (telemRes.ok) {
+      serverReachable = true;
       const telem = await telemRes.json();
       handleTelemetryData(telem);
+    } else {
+      serverReachable = false;
+      applyConnectionState('offline');
     }
   } catch (err) {
-    // Graceful offline fallback
+    serverReachable = false;
+    applyConnectionState('offline');
   }
 }
 
-// Mark "no new data" when nothing arrived for 2 s
+// Evaluate connection state every 500 ms (marks "no new data" / stale after 2 s)
 setInterval(() => {
   if (currentInjectionMode !== 'simulink' && currentInjectionMode !== 'hardware') return;
-  if (lastTelemetryReceivedAt > 0 && (Date.now() - lastTelemetryReceivedAt) > 2000) {
-    const simStatus = document.getElementById('simulink-stream-status');
-    if (simStatus) {
-      simStatus.textContent = 'no new data';
-      simStatus.style.color = 'var(--crt-amber)';
-    }
-  }
+  const now = Date.now();
+  const state = deriveConnectionState({
+    serverReachable,
+    hasFrame: Boolean(lastTelemetry && hasServerFrames(lastTelemetry)),
+    lastFrameAt: lastTelemetryReceivedAt,
+    now
+  });
+  applyConnectionState(state, now);
 }, 500);
 
 // Poll telemetry every 2 seconds as fallback

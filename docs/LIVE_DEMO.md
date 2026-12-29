@@ -33,9 +33,10 @@ Open `http://127.0.0.1:8500` in a browser.
 | `q` | Quit rack |
 
 ## What to Look At
-- **Mode indicator:** Shows `REPLAYING RECORDED SIMULINK WAVEFORMS` when `REPLAY_IEEE9BUS` is active.
+- **Connection banner & lamps:** Shows `Waiting for the first frame` before the rack starts, `NO LIVE DATA` with `last frame HH:MM:SS` if no frame arrives for 2 s (`stale`) or `Server not reachable, trying again` (`offline`), and hides once frames are `live`. Top lamps show server reachability, frame sampling rate (`5 kHz`), model (`50 Hz MLP`), and active mode.
+- **Mode indicator:** Shows `REPLAYING RECORDED SIMULINK WAVEFORMS` when `REPLAY_IEEE9BUS` is active, and locks the manual injection controls (`The replay rack chooses the disturbance`).
 - **Grid Check (Physical Status):** Shown first in the validation panel (`GRID CHECK: NORMAL` or `GRID CHECK: DISTURBED ON ...`). Watch this for disturbance detection.
-- **Oscilloscope & Frame Age:** Live 3-phase waveforms with frame age in ms (`age ... ms`), or `no new data` if nothing arrives for 2 s.
+- **Oscilloscope & Frame Age:** Live 3-phase waveforms with frame age in ms (`age ... ms`), or a dimmed `LAST FRAME` trace if nothing arrives for 2 s.
 
 ## Known Limits
 - **Replay only:** Waveforms are replayed from recorded test-split `.npz` files.

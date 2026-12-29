@@ -13,29 +13,35 @@
     <!-- Header & System Metadata Bar -->
     <header class="instrument-header">
       <div class="brand-title">
-        <span class="brand-name">⚡ PQD ANALYZER & INJECTION BENCH</span>
-        <span class="brand-sub">REAL-TIME WAVEFORM MONITORING & INDEPENDENT ML CLASSIFICATION VALIDATION</span>
+        <span class="brand-name">PQD Analyzer &amp; Validation Bench</span>
+        <span class="brand-sub">Waveform monitoring &amp; independent ML classification</span>
       </div>
 
       <div class="lamp-matrix">
         <div class="lamp-unit">
-          <div class="lamp-led green" id="lamp-sys"></div>
-          <span class="lamp-text">SYS: 3-PHASE ON</span>
+          <div class="lamp-led amber" id="lamp-sys"></div>
+          <span class="lamp-text" id="lamp-sys-text">SERVER: CHECKING</span>
         </div>
         <div class="lamp-unit">
-          <div class="lamp-led cyan" id="lamp-adc"></div>
-          <span class="lamp-text">ADC: 5 kHz ISR</span>
+          <div class="lamp-led grey" id="lamp-adc"></div>
+          <span class="lamp-text" id="lamp-adc-text">RATE: --</span>
         </div>
         <div class="lamp-unit">
           <div class="lamp-led green" id="lamp-model"></div>
-          <span class="lamp-text">ML: 3-PHASE ENGINE</span>
+          <span class="lamp-text" id="lamp-model-text">MODEL: 50 Hz MLP</span>
         </div>
         <div class="lamp-unit">
           <div class="lamp-led amber" id="lamp-mode"></div>
-          <span class="lamp-text" id="status-mode-text">MODE: SIMULATION</span>
+          <span class="lamp-text" id="status-mode-text">MODE: SIMULINK</span>
         </div>
       </div>
     </header>
+
+    <!-- Honest Connection & Stream Status Banner (speaks only on state change) -->
+    <div id="connection-banner" class="connection-banner" data-state="waiting" role="status" aria-live="polite">
+      <strong id="connection-banner-text">Waiting for the first frame</strong>
+      <span id="connection-banner-detail">Start the replay rack to stream recorded IEEE 9-bus waveforms.</span>
+    </div>
 
     <!-- 3-Phase Real-Time Grid Bus Bar -->
     <div class="grid-bus-bar">
@@ -47,7 +53,7 @@
       </div>
       <div class="bus-status-group">
         <span class="bus-events-label">EVENTS PERSISTED: <strong id="bus-total-events" class="bus-events-count">0</strong></span>
-        <span class="val-value-badge bus-status-badge" id="bus-system-status">--</span>
+        <span class="val-value-badge bus-status-badge" id="bus-system-status">WAITING</span>
       </div>
     </div>
 
@@ -55,106 +61,104 @@
     <main class="console-grid">
 
       <!-- LEFT COLUMN: DISTURBANCE INJECTION CONSOLE -->
-      <section class="panel-box">
+      <section class="panel-box controls-panel">
         <div class="panel-title">
-          <span>1. INJECTION CONSOLE</span>
-          <span style="font-size: 0.68rem; color: var(--crt-amber);">[CONTROL UNIT]</span>
+          <span>1. Injection Console</span>
+          <span class="panel-title-tag">[CONTROL UNIT]</span>
         </div>
 
         <!-- Mode Selector Switcher -->
-        <div style="font-family: var(--font-mono); font-size: 0.68rem; color: #93a1b0; margin-bottom: 0.35rem; font-weight: 700;">
-          PRIMARY ACQUISITION SOURCE:
-        </div>
-        <div class="mode-selector" style="margin-bottom: 0.5rem;">
-          <button class="mode-btn active" id="mode-simulink-btn" aria-pressed="true" onclick="setInjectionMode('simulink')" style="flex: 1; font-weight: 700; color: #00ff66; border-color: #00ff66;">⚡ MATLAB Simulink (IEEE 9-Bus)</button>
+        <div class="section-label">Primary acquisition source</div>
+        <div class="mode-selector mode-selector-block">
+          <button class="mode-btn mode-btn-simulink active" id="mode-simulink-btn" aria-pressed="true" onclick="setInjectionMode('simulink')">MATLAB Simulink (IEEE 9-Bus)</button>
         </div>
 
-        <!-- Simulink Active Status Card -->
-        <div id="simulink-status-card" style="background: #08150c; border: 1px solid #144622; border-radius: 6px; padding: 0.6rem 0.75rem; margin-bottom: 0.75rem; font-family: var(--font-mono); font-size: 0.68rem;">
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.35rem;">
-            <span id="simulink-card-title" style="color: #00ff66; font-weight: 700;">IEEE 9-BUS SIMULINK ACTIVE</span>
-            <span style="background: #00ff66; color: #000; padding: 0.1rem 0.35rem; border-radius: 3px; font-size: 0.58rem; font-weight: 800;">60 Hz NATIVE</span>
+        <!-- Simulink / Replay Active Status Card -->
+        <div id="simulink-status-card" class="simulink-card">
+          <div class="simulink-card-header">
+            <span id="simulink-card-title" class="simulink-card-title">IEEE 9-BUS SIMULINK ACTIVE</span>
+            <span class="simulink-badge">60 Hz NATIVE</span>
           </div>
-          <div style="color: #8c9cae; line-height: 1.55;">
-            <span id="simulink-model-line">• Model: <span style="color: #f1e05a;">IEEE_9bus_PQD_HIL_R2025a.slx</span></span><br>
-            • Node: <span style="color: #58a6ff;">Bus 5 (Vabc_5 & Iabc_5)</span><br>
-            • Stream: <span id="simulink-stream-status" style="color: #00ff66; font-weight: 700;">● STREAM READY</span><br>
-            • Ingested Frames: <span id="simulink-chunks-count" style="color: #fff; font-weight: 700;">0</span><br>
-            • Last Ingestion: <span id="simulink-last-ts" style="color: #88a0b0;">--</span>
+          <div class="simulink-card-body">
+            <span id="simulink-model-line">• Model: <span class="simulink-model-name">IEEE_9bus_PQD_HIL_R2025a.slx</span></span><br>
+            • Node: <span class="simulink-node-name">Bus 5 (Vabc_5 &amp; Iabc_5)</span><br>
+            • Stream: <span id="simulink-stream-status" class="simulink-stream-status">WAITING FOR DATA</span><br>
+            • Ingested Frames: <span id="simulink-chunks-count" class="simulink-chunks">0</span><br>
+            • Last Ingestion: <span id="simulink-last-ts" class="simulink-last-ts">--</span>
           </div>
-          <div id="simulink-matlab-commands" style="margin-top: 0.45rem; padding-top: 0.35rem; border-top: 1px dashed #1a4a2a; color: #93a1b0; font-size: 0.62rem;">
+          <div id="simulink-matlab-commands" class="simulink-commands">
             MATLAB commands:<br>
-            <code style="color: #00e5ff; background: #000; padding: 1px 4px; border-radius: 2px;">stream_simulink_live</code> (continuous)<br>
-            <code style="color: #00e5ff; background: #000; padding: 1px 4px; border-radius: 2px;">send_pqd_now</code> (after GUI run)
+            <code class="simulink-code">stream_simulink_live</code> (continuous)<br>
+            <code class="simulink-code">send_pqd_now</code> (after GUI run)
           </div>
         </div>
 
         <!-- Secondary Test Mode Toggles -->
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.3rem;">
-          <span style="font-family: var(--font-mono); font-size: 0.62rem; color: #93a1b0; font-weight: 700;">OTHER MODES (CLICK TO SWITCH):</span>
-        </div>
-        <div class="mode-selector" style="margin-bottom: 0.85rem;">
+        <div class="section-label">Other modes (click to switch)</div>
+        <div class="mode-selector mode-selector-block">
           <button class="mode-btn" id="mode-sim-btn" aria-pressed="false" onclick="setInjectionMode('simulation')">A. Math Sim (50Hz)</button>
           <button class="mode-btn" id="mode-dataset-btn" aria-pressed="false" onclick="setInjectionMode('dataset')">B. BARC Data</button>
           <button class="mode-btn" id="mode-hw-btn" aria-pressed="false" onclick="setInjectionMode('hardware')">C. ESP32 HW</button>
         </div>
 
-        <!-- Target Channel Selector -->
-        <div style="font-family: var(--font-mono); font-size: 0.68rem; color: #93a1b0; margin-bottom: 0.4rem; font-weight: 700;">
-          TARGET GRID CHANNEL:
-        </div>
-        <div class="mode-selector" style="margin-bottom: 0.85rem;">
-          <button class="mode-btn active" id="phase-btn-L1" aria-pressed="true" onclick="setSelectedPhase('L1')">Phase A (L1)</button>
-          <button class="mode-btn" id="phase-btn-L2" aria-pressed="false" onclick="setSelectedPhase('L2')">Phase B (L2)</button>
-          <button class="mode-btn" id="phase-btn-L3" aria-pressed="false" onclick="setSelectedPhase('L3')">Phase C (L3)</button>
-          <button class="mode-btn" id="phase-btn-ALL" aria-pressed="false" onclick="setSelectedPhase('ALL')">All 3-Phase</button>
+        <div id="replay-lock-note" class="replay-lock-note" hidden>
+          The replay rack chooses the disturbance. Switch to Math Sim or BARC Data to inject manually.
         </div>
 
-        <!-- Supported Model Disturbance Classes Grid -->
-        <div style="font-family: var(--font-mono); font-size: 0.68rem; color: #93a1b0; margin-bottom: 0.4rem; font-weight: 700;">
-          SELECT DISTURBANCE TO INJECT:
-        </div>
-        <div class="disturbance-grid">
-          <button class="dist-btn active" id="btn-Normal" aria-pressed="true" onclick="selectDisturbance('Normal')">Normal</button>
-          <button class="dist-btn" id="btn-Sag" aria-pressed="false" onclick="selectDisturbance('Sag')">Voltage Sag</button>
-          <button class="dist-btn" id="btn-Swell" aria-pressed="false" onclick="selectDisturbance('Swell')">Voltage Swell</button>
-          <button class="dist-btn" id="btn-Harmonics" aria-pressed="false" onclick="selectDisturbance('Harmonics')">Harmonics</button>
-          <button class="dist-btn" id="btn-Interruption" aria-pressed="false" onclick="selectDisturbance('Interruption')">Interruption</button>
-          <button class="dist-btn" id="btn-Transient" aria-pressed="false" onclick="selectDisturbance('Transient')">Transient</button>
-          <button class="dist-btn" id="btn-Flicker" aria-pressed="false" onclick="selectDisturbance('Flicker')">Flicker</button>
-          <button class="dist-btn" id="btn-Notch" aria-pressed="false" onclick="selectDisturbance('Notch')">Notch</button>
-        </div>
-
-        <!-- Modifiers & Injection Controls -->
-        <div style="background: #111315; border: 1px solid #282f35; border-radius: 6px; padding: 0.75rem; margin-bottom: 0.85rem;">
-          <div style="display: flex; justify-content: space-between; font-family: var(--font-mono); font-size: 0.68rem; color: #8c9cae; margin-bottom: 0.3rem;">
-            <span>AMPLITUDE MODIFIER</span>
-            <span id="lbl-amp-val">1.00x</span>
+        <fieldset id="injection-fieldset" class="injection-fieldset">
+          <!-- Target Channel Selector -->
+          <div class="section-label">Target grid channel</div>
+          <div class="mode-selector mode-selector-block">
+            <button class="mode-btn active" id="phase-btn-L1" aria-pressed="true" onclick="setSelectedPhase('L1')">Phase A (L1)</button>
+            <button class="mode-btn" id="phase-btn-L2" aria-pressed="false" onclick="setSelectedPhase('L2')">Phase B (L2)</button>
+            <button class="mode-btn" id="phase-btn-L3" aria-pressed="false" onclick="setSelectedPhase('L3')">Phase C (L3)</button>
+            <button class="mode-btn" id="phase-btn-ALL" aria-pressed="false" onclick="setSelectedPhase('ALL')">All 3-Phase</button>
           </div>
-          <input type="range" id="slider-amp" min="0.1" max="2.0" step="0.05" value="1.0" oninput="onModifierChange()" style="width: 100%; accent-color: var(--crt-amber); margin-bottom: 0.6rem;">
 
-          <div style="display: flex; justify-content: space-between; font-family: var(--font-mono); font-size: 0.68rem; color: #8c9cae; margin-bottom: 0.3rem;">
-            <span>MEASUREMENT NOISE</span>
-            <span id="lbl-noise-val">1.5%</span>
+          <!-- Supported Model Disturbance Classes Grid -->
+          <div class="section-label">Select disturbance to inject</div>
+          <div class="disturbance-grid">
+            <button class="dist-btn active" id="btn-Normal" aria-pressed="true" onclick="selectDisturbance('Normal')">Normal</button>
+            <button class="dist-btn" id="btn-Sag" aria-pressed="false" onclick="selectDisturbance('Sag')">Voltage Sag</button>
+            <button class="dist-btn" id="btn-Swell" aria-pressed="false" onclick="selectDisturbance('Swell')">Voltage Swell</button>
+            <button class="dist-btn" id="btn-Harmonics" aria-pressed="false" onclick="selectDisturbance('Harmonics')">Harmonics</button>
+            <button class="dist-btn" id="btn-Interruption" aria-pressed="false" onclick="selectDisturbance('Interruption')">Interruption</button>
+            <button class="dist-btn" id="btn-Transient" aria-pressed="false" onclick="selectDisturbance('Transient')">Transient</button>
+            <button class="dist-btn" id="btn-Flicker" aria-pressed="false" onclick="selectDisturbance('Flicker')">Flicker</button>
+            <button class="dist-btn" id="btn-Notch" aria-pressed="false" onclick="selectDisturbance('Notch')">Notch</button>
           </div>
-          <input type="range" id="slider-noise" min="0.0" max="10.0" step="0.5" value="1.5" oninput="onModifierChange()" style="width: 100%; accent-color: var(--crt-cyan);">
-        </div>
 
-        <!-- Action Control Buttons -->
-        <div class="action-btn-group">
-          <button class="btn-primary" onclick="triggerDisturbanceInjection()">⚡ INJECT & RUN ML PIPELINE</button>
-          <div style="display: flex; gap: 0.5rem;">
-            <button class="btn-secondary" style="flex: 1;" onclick="selectDisturbance('Normal')">RESET NORMAL</button>
-            <button class="btn-secondary" style="flex: 1;" id="btn-autodemo" onclick="toggleAutoDemoCycle()">AUTO DEMO: OFF</button>
+          <!-- Modifiers & Injection Controls -->
+          <div class="modifiers-box">
+            <div class="modifier-row">
+              <label for="slider-amp">Amplitude modifier</label>
+              <span id="lbl-amp-val">1.00x</span>
+            </div>
+            <input type="range" id="slider-amp" class="modifier-slider modifier-slider-amp" min="0.1" max="2.0" step="0.05" value="1.0" oninput="onModifierChange()">
+
+            <div class="modifier-row">
+              <label for="slider-noise">Measurement noise</label>
+              <span id="lbl-noise-val">1.5%</span>
+            </div>
+            <input type="range" id="slider-noise" class="modifier-slider modifier-slider-noise" min="0.0" max="10.0" step="0.5" value="1.5" oninput="onModifierChange()">
           </div>
-        </div>
+
+          <!-- Action Control Buttons -->
+          <div class="action-btn-group">
+            <button class="btn-primary" onclick="triggerDisturbanceInjection()">Inject &amp; Run ML Pipeline</button>
+            <div class="action-btn-row">
+              <button class="btn-secondary" onclick="selectDisturbance('Normal')">Reset Normal</button>
+              <button class="btn-secondary" id="btn-autodemo" onclick="toggleAutoDemoCycle()">AUTO DEMO: OFF</button>
+            </div>
+          </div>
+        </fieldset>
       </section>
 
       <!-- CENTER COLUMN: CRT OSCILLOSCOPE & SPECTRUM ANALYZER -->
-      <section class="panel-box" style="flex: 1;">
+      <section class="panel-box scope-panel">
         <div class="panel-title">
-          <span id="scope-title-label">2. LABORATORY OSCILLOSCOPE (50 Hz AC SIGNAL)</span>
-          <span style="font-size: 0.68rem; color: var(--crt-green);" id="scope-mode-label">TIME DOMAIN (TIMEBASE: 10 ms/div)</span>
+          <span id="scope-title-label">2. Laboratory Oscilloscope</span>
+          <span class="panel-title-tag" id="scope-mode-label">TIME DOMAIN (10 ms/div)</span>
         </div>
 
         <!-- CRT Oscilloscope Viewport Canvas -->
@@ -166,45 +170,57 @@
         <!-- Scope Controls Toolbar -->
         <div class="scope-toolbar">
           <div class="scope-toolbar-group">
-            <select class="scope-select" id="select-channel" onchange="onScopeChannelChange(this.value)">
-              <option value="ALL" selected>3-Phase Overlay (L1/L2/L3)</option>
-              <option value="L1">Phase A (L1 0°)</option>
-              <option value="L2">Phase B (L2 -120°)</option>
-              <option value="L3">Phase C (L3 +120°)</option>
-            </select>
-            <select class="scope-select" id="select-display-mode" onchange="switchScopeDisplayMode(this.value)">
-              <option value="time">Oscilloscope (Time Domain)</option>
-              <option value="fft">FFT Spectrum (Frequency Domain)</option>
-            </select>
-            <select class="scope-select" id="select-timebase" onchange="onScopeSettingChange()">
-              <option value="5">5 ms/div</option>
-              <option value="10" selected>10 ms/div</option>
-              <option value="20">20 ms/div</option>
-            </select>
-            <select class="scope-select" id="select-volts" onchange="onScopeSettingChange()">
-              <option value="0.5">0.5 V/div</option>
-              <option value="1.0" selected>1.0 V/div</option>
-              <option value="2.0">2.0 V/div</option>
-            </select>
+            <div class="scope-control-item">
+              <label class="scope-control-label" for="select-channel">Channel</label>
+              <select class="scope-select" id="select-channel" onchange="onScopeChannelChange(this.value)">
+                <option value="ALL" selected>3-Phase Overlay (L1/L2/L3)</option>
+                <option value="L1">Phase A (L1 0°)</option>
+                <option value="L2">Phase B (L2 -120°)</option>
+                <option value="L3">Phase C (L3 +120°)</option>
+              </select>
+            </div>
+            <div class="scope-control-item">
+              <label class="scope-control-label" for="select-display-mode">View</label>
+              <select class="scope-select" id="select-display-mode" onchange="switchScopeDisplayMode(this.value)">
+                <option value="time">Oscilloscope (Time)</option>
+                <option value="fft">FFT Spectrum (Freq)</option>
+              </select>
+            </div>
+            <div class="scope-control-item">
+              <label class="scope-control-label" for="select-timebase">Timebase</label>
+              <select class="scope-select" id="select-timebase" onchange="onScopeSettingChange()">
+                <option value="5">5 ms/div</option>
+                <option value="10" selected>10 ms/div</option>
+                <option value="20">20 ms/div</option>
+              </select>
+            </div>
+            <div class="scope-control-item">
+              <label class="scope-control-label" for="select-volts">Scale</label>
+              <select class="scope-select" id="select-volts" onchange="onScopeSettingChange()">
+                <option value="0.5">0.5 pu/div</option>
+                <option value="1.0" selected>1.0 pu/div</option>
+                <option value="2.0">2.0 pu/div</option>
+              </select>
+            </div>
           </div>
 
           <div class="scope-toolbar-group">
-            <button class="btn-secondary" style="padding: 0.25rem 0.6rem; font-size: 0.7rem;" onclick="toggleFreezeTrace()" id="btn-freeze">FREEZE</button>
-            <button class="btn-secondary" style="padding: 0.25rem 0.6rem; font-size: 0.7rem;" onclick="toggleScanlines()" id="btn-scanlines">CRT GRID: ON</button>
+            <button class="btn-secondary btn-compact" onclick="toggleFreezeTrace()" id="btn-freeze">FREEZE</button>
+            <button class="btn-secondary btn-compact" onclick="toggleScanlines()" id="btn-scanlines">CRT GRID: ON</button>
           </div>
         </div>
       </section>
 
       <!-- RIGHT COLUMN: ML CLASSIFICATION & VALIDATION UNIT -->
-      <section class="panel-box">
+      <section class="panel-box validation-panel">
         <div class="panel-title">
-          <span>3. ML VALIDATION UNIT</span>
-          <span style="font-size: 0.68rem; color: var(--crt-green);">[COMPACT MLP]</span>
+          <span>3. ML Validation Unit</span>
+          <span class="panel-title-tag">[COMPACT MLP]</span>
         </div>
 
         <!-- Injected Condition Card -->
         <div class="validation-card">
-          <div class="val-label">1. INJECTED CONDITION</div>
+          <div class="val-label">1. Source / Injected Condition</div>
           <div class="val-value-badge badge-injected" id="val-injected-name">--</div>
         </div>
 
@@ -215,26 +231,24 @@
 
         <!-- Independent ML Prediction Card -->
         <div class="validation-card">
-          <div class="val-label">2. INDEPENDENT ML PREDICTION</div>
+          <div class="val-label">2. Independent ML Prediction</div>
           <div class="val-value-badge badge-predicted" id="val-predicted-name">--</div>
           <div id="val-domain-note" class="domain-note" hidden></div>
         </div>
 
         <!-- Confidence Gauge & Footprint -->
-        <div style="background: #111315; border: 1px solid #282f36; border-radius: 6px; padding: 0.75rem; margin-bottom: 0.85rem;">
-          <div style="display: flex; justify-content: space-between; font-family: var(--font-mono); font-size: 0.7rem; color: #8898a8; margin-bottom: 0.35rem;">
-            <span>MODEL CONFIDENCE</span>
-            <span style="color: var(--crt-green); font-weight: 700;" id="lbl-confidence">--</span>
+        <div class="confidence-box">
+          <div class="modifier-row">
+            <span>Model confidence</span>
+            <span class="confidence-value" id="lbl-confidence">--</span>
           </div>
-          <div style="height: 10px; background: #000; border-radius: 5px; overflow: hidden; border: 1px solid #333;">
-            <div id="bar-confidence-fill" style="width: 0%; height: 100%; background: var(--crt-green); transition: width 0.3s ease;"></div>
+          <div class="confidence-track">
+            <div id="bar-confidence-fill" class="confidence-fill"></div>
           </div>
         </div>
 
         <!-- Real-Time Class Probabilities Bar Chart -->
-        <div style="font-family: var(--font-mono); font-size: 0.68rem; color: #93a1b0; margin-bottom: 0.3rem; font-weight: 700;">
-          NEURAL NETWORK CLASS PROBABILITIES:
-        </div>
+        <div class="section-label">Neural network class probabilities</div>
         <div class="prob-list" id="prob-bar-container">
           <!-- Populated by JS -->
         </div>
@@ -244,50 +258,50 @@
     </main>
 
     <!-- BOTTOM SECTION 1: EXTRACTED ELECTRICAL FEATURES MATRIX -->
-    <section style="margin-bottom: 1.25rem;">
-      <div style="font-family: var(--font-mono); font-size: 0.78rem; font-weight: 700; color: #8c9caa; text-transform: uppercase; margin-bottom: 0.6rem; letter-spacing: 0.08em;">
-        4. EXTRACTED ELECTRICAL FEATURE VECTOR (DSP MATRIX) <span id="features-phase-note" style="color: var(--crt-amber); font-weight: 400;"></span>
+    <section class="features-section">
+      <div class="features-heading">
+        4. Extracted Electrical Feature Vector (DSP Matrix) <span id="features-phase-note" class="features-phase-note"></span>
       </div>
 
       <div class="features-grid">
         <div class="feature-card">
-          <div class="val-label">1. RMS VOLTAGE</div>
-          <div><span class="feature-num" id="feat-rms">--</span><span class="feature-unit">pu</span></div>
+          <div class="val-label">1. RMS Voltage</div>
+          <div><span class="feature-num" id="feat-rms" title="not measured for this frame" aria-label="not measured for this frame">--</span><span class="feature-unit">pu</span></div>
         </div>
 
         <div class="feature-card">
-          <div class="val-label">2. PEAK VOLTAGE</div>
-          <div><span class="feature-num" id="feat-peak">--</span><span class="feature-unit">pu</span></div>
+          <div class="val-label">2. Peak Voltage</div>
+          <div><span class="feature-num" id="feat-peak" title="not measured for this frame" aria-label="not measured for this frame">--</span><span class="feature-unit">pu</span></div>
         </div>
 
         <div class="feature-card">
-          <div class="val-label">3. CREST FACTOR</div>
-          <div><span class="feature-num" id="feat-crest">--</span><span class="feature-unit">ratio</span></div>
+          <div class="val-label">3. Crest Factor</div>
+          <div><span class="feature-num" id="feat-crest" title="not measured for this frame" aria-label="not measured for this frame">--</span><span class="feature-unit">ratio</span></div>
         </div>
 
         <div class="feature-card">
-          <div class="val-label">4. TOTAL HARMONIC THD</div>
-          <div><span class="feature-num" id="feat-thd">--</span><span class="feature-unit">%</span></div>
+          <div class="val-label">4. Total Harmonic THD</div>
+          <div><span class="feature-num" id="feat-thd" title="not measured for this frame" aria-label="not measured for this frame">--</span><span class="feature-unit">%</span></div>
         </div>
 
         <div class="feature-card">
-          <div class="val-label">5. EVENT DURATION</div>
-          <div><span class="feature-num" id="feat-duration">--</span><span class="feature-unit">ms</span></div>
+          <div class="val-label">5. Event Duration</div>
+          <div><span class="feature-num" id="feat-duration" title="not measured for this frame" aria-label="not measured for this frame">--</span><span class="feature-unit">ms</span></div>
         </div>
 
         <div class="feature-card">
-          <div class="val-label">6. DOMINANT FREQ</div>
-          <div><span class="feature-num" id="feat-domfreq">--</span><span class="feature-unit">Hz</span></div>
+          <div class="val-label">6. Dominant Freq</div>
+          <div><span class="feature-num" id="feat-domfreq" title="not measured for this frame" aria-label="not measured for this frame">--</span><span class="feature-unit">Hz</span></div>
         </div>
 
         <div class="feature-card">
-          <div class="val-label">7. SYSTEM FREQUENCY</div>
-          <div><span class="feature-num" id="feat-sysfreq">--</span><span class="feature-unit">Hz</span></div>
+          <div class="val-label">7. System Frequency</div>
+          <div><span class="feature-num" id="feat-sysfreq" title="not measured for this frame" aria-label="not measured for this frame">--</span><span class="feature-unit">Hz</span></div>
         </div>
 
         <div class="feature-card">
-          <div class="val-label">8. SIGNAL NOISE SNR</div>
-          <div><span class="feature-num" id="feat-snr">--</span><span class="feature-unit">dB</span></div>
+          <div class="val-label">8. Signal Noise SNR</div>
+          <div><span class="feature-num" id="feat-snr" title="not measured for this frame" aria-label="not measured for this frame">--</span><span class="feature-unit">dB</span></div>
         </div>
       </div>
     </section>
@@ -295,12 +309,15 @@
     <!-- BOTTOM SECTION 2: CHRONOLOGICAL EXPERIMENT TERMINAL LOG -->
     <section class="terminal-card">
       <div class="terminal-header">
-        <span class="terminal-title">> EXPERIMENT & VALIDATION LOG STREAM (CHRONOLOGICAL)</span>
-        <button class="btn-secondary" style="padding: 0.25rem 0.65rem; font-size: 0.7rem;" onclick="exportLogCSV()">EXPORT LOG (CSV)</button>
+        <span class="terminal-title">&gt; Experiment &amp; Validation Log</span>
+        <div class="terminal-header-actions">
+          <span id="log-count" class="log-count">0 windows</span>
+          <button class="btn-secondary btn-compact" onclick="exportLogCSV()">Export CSV</button>
+        </div>
       </div>
 
       <div class="terminal-log-stream" id="terminal-log-container">
-        <!-- Log rows populated dynamically -->
+        <div class="log-empty">No windows classified yet</div>
       </div>
     </section>
 
