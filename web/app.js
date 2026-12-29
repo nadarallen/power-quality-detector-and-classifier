@@ -1056,12 +1056,16 @@ function drawScopeScreen() {
 
       // CRT Graticule Legend
       ctx.font = '12px ui-monospace, monospace';
-      ctx.fillStyle = PHASE_COLORS['L1'];
-      ctx.fillText('● L1 (0°)', 42, 16);
-      ctx.fillStyle = PHASE_COLORS['L2'];
-      ctx.fillText('● L2 (-120°)', 118, 16);
-      ctx.fillStyle = PHASE_COLORS['L3'];
-      ctx.fillText('● L3 (+120°)', 204, 16);
+      const names = ['● L1 (0°)', '● L2 (-120°)', '● L3 (+120°)'];
+      const width = names.reduce((sum, name) => sum + ctx.measureText(name).width + 12, 42);
+      let legendX = 42;
+      names.forEach((name, i) => {
+        const phase = `L${i + 1}`;
+        const text = width > w ? `● ${phase}` : name;
+        ctx.fillStyle = PHASE_COLORS[phase];
+        ctx.fillText(text, legendX, 16);
+        legendX += ctx.measureText(text).width + 12;
+      });
     } else if (scopeChannel === 'L1') {
       drawTrace(waveformL1, PHASE_COLORS['L1']);
       ctx.font = '12px ui-monospace, monospace';
@@ -1403,27 +1407,41 @@ function applyConnectionState(state, now = Date.now()) {
   }
 }
 
-// Draw the last server frame again (mode or phase switch) without counting it as a new one.
-function redrawLastFrame() {
-  const receivedAt = lastTelemetryReceivedAt;
-  const reachable = serverReachable;
-  handleTelemetryData(lastTelemetry);
-  lastTelemetryReceivedAt = receivedAt;
-  serverReachable = reachable;
+// The server repeats its last frame while a stream is stopped, so only a new frame counts as live data.
+function isNewFrame(telem, prev) {
+  return !prev || telem.processed_at !== prev.processed_at || telem.frames_processed !== prev.frames_processed;
+}
+
+function applyCurrentConnectionState() {
   applyConnectionState(deriveConnectionState({
     serverReachable,
-    hasFrame: hasServerFrames(lastTelemetry),
+    hasFrame: Boolean(lastTelemetry && hasServerFrames(lastTelemetry)),
     lastFrameAt: lastTelemetryReceivedAt,
     now: Date.now()
   }));
 }
 
+// Draw the last server frame again (mode or phase switch) without counting it as a new one.
+function redrawLastFrame() {
+  renderTelemetry(lastTelemetry);
+  applyCurrentConnectionState();
+}
+
 function handleTelemetryData(telem) {
   if (!shouldAcceptTelemetry(telem, lastTelemetry)) return;
+  const isNew = isNewFrame(telem, lastTelemetry);
+  if (isNew) {
+    // A page opened after the stream stopped gets an old frame first: use the server's time for it.
+    const processedMs = Number.isFinite(telem.processed_at) ? telem.processed_at * 1000 : Infinity;
+    lastTelemetryReceivedAt = lastTelemetry ? Date.now() : Math.min(Date.now(), processedMs);
+  }
   lastTelemetry = telem;
-  lastTelemetryReceivedAt = Date.now();
   serverReachable = true;
+  if (isNew) renderTelemetry(telem);
+  applyCurrentConnectionState();
+}
 
+function renderTelemetry(telem) {
   // Always update total events, lamp-mode, status-mode-text
   if (telem.total_events !== undefined) {
     const countEl = document.getElementById('bus-total-events');
@@ -1450,7 +1468,6 @@ function handleTelemetryData(telem) {
     if (simulinkBtn) {
       simulinkBtn.textContent = isReplay ? 'Recorded Simulink (Replay)' : 'MATLAB Simulink (IEEE 9-Bus)';
     }
-    applyConnectionState('live');
   }
   const simModelEl = document.getElementById('simulink-model-line');
   if (simModelEl) {

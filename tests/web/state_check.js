@@ -174,4 +174,22 @@ assert.equal(vm.runInContext('experimentLog[0].mode + experimentLog[0].predicted
 assert.equal(elements['#log-count'].textContent, `${vm.runInContext('experimentLog.length', context)} windows`);
 assert.ok(vm.runInContext('Date.now() - lastTelemetryReceivedAt', context) >= 60000);
 
+// 12. The server repeats its last frame while the stream is stopped: that is not live data
+vm.runInContext(`
+  lastTelemetryReceivedAt = Date.now() - 5000;
+  handleTelemetryData({ ...lastTelemetry });
+`, context);
+assert.equal(elements['#val-result-banner'].textContent, 'NO LIVE DATA');
+assert.equal(elements['#bus-system-status'].textContent, 'STALE');
+vm.runInContext('handleTelemetryData({ ...lastTelemetry, frames_processed: 6 });', context);
+assert.equal(elements['#val-result-banner'].textContent, 'GRID CHECK: NORMAL');
+
+// 13. A page opened after the stream stopped does not call the old frame live
+vm.runInContext(`
+  const old = { ...lastTelemetry, processed_at: Date.now() / 1000 - 30 };
+  lastTelemetry = null;
+  handleTelemetryData(old);
+`, context);
+assert.equal(elements['#val-result-banner'].textContent, 'NO LIVE DATA');
+
 console.log('state_check.js: all assertions passed');
