@@ -1196,4 +1196,128 @@ body {
     border-radius: var(--radius-sm);
     margin-bottom: var(--space-2);
   }
+  .lamp-matrix {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Semantic heading resets */
+h1.brand-name,
+h2.panel-title,
+h2.features-heading,
+h2.terminal-title {
+  margin: 0;
+}
+
+/* Disabled primary button matches disabled group */
+.btn-primary:disabled,
+fieldset:disabled .btn-primary {
+  background: #22272c;
+  border-color: #3c454e;
+  color: #7a8694;
+  box-shadow: none;
+  cursor: not-allowed;
+  transform: none;
+}
+
+/* Waiting & 60 Hz unreliable prediction states */
+.badge-predicted.waiting {
+  background: #161b20;
+  color: var(--text-dim);
+  border-color: #30363d;
+}
+
+.val-pred-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.val-value-badge.badge-predicted.unreliable {
+  background: #161b20;
+  color: var(--text-main);
+  border-color: #30363d;
+  font-size: 1rem;
+}
+
+.domain-tag {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--crt-amber);
+  background: rgba(255, 170, 0, 0.1);
+  border: 1px solid rgba(255, 170, 0, 0.4);
+  border-radius: 4px;
+  padding: 2px 6px;
+  white-space: nowrap;
+}
+
+.last-frame-tag {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--crt-amber);
+  margin-left: 6px;
+}
+
+/* Dimmed prediction, confidence & bars when stale or offline */
+.validation-panel.is-stale-data .badge-predicted,
+.validation-panel.is-stale-data .confidence-box,
+.validation-panel.is-stale-data .prob-list {
+  opacity: 0.45;
+}
+
+/* Keep badge on one line; put confidence value on its own line */
+.simulink-badge {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.confidence-box .modifier-row {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+/* Scope toolbar grid: 4 selects in 1 row >=1200px, 2x2 below, 2 buttons on row under */
+.scope-toolbar {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+
+.scope-toolbar-group:first-child {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.scope-toolbar-group:last-child {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.scope-control-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.scope-select {
+  width: 100%;
+  min-width: 0;
+}
+
+@media (max-width: 1199px) {
+  .scope-toolbar-group:first-child {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .scope-select,
+  .mode-btn,
+  .dist-btn,
+  .btn-primary,
+  .btn-secondary {
+    min-height: 44px;
+  }
 }

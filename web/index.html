@@ -13,7 +13,7 @@
     <!-- Header & System Metadata Bar -->
     <header class="instrument-header">
       <div class="brand-title">
-        <span class="brand-name">PQD Analyzer &amp; Validation Bench</span>
+        <h1 class="brand-name">PQD Analyzer &amp; Validation Bench</h1>
         <span class="brand-sub">Waveform monitoring &amp; independent ML classification</span>
       </div>
 
@@ -62,10 +62,10 @@
 
       <!-- LEFT COLUMN: DISTURBANCE INJECTION CONSOLE -->
       <section class="panel-box controls-panel">
-        <div class="panel-title">
+        <h2 class="panel-title">
           <span>1. Injection Console</span>
           <span class="panel-title-tag">[CONTROL UNIT]</span>
-        </div>
+        </h2>
 
         <!-- Mode Selector Switcher -->
         <div class="section-label">Primary acquisition source</div>
@@ -156,10 +156,10 @@
 
       <!-- CENTER COLUMN: CRT OSCILLOSCOPE & SPECTRUM ANALYZER -->
       <section class="panel-box scope-panel">
-        <div class="panel-title">
+        <h2 class="panel-title">
           <span id="scope-title-label">2. Laboratory Oscilloscope</span>
           <span class="panel-title-tag" id="scope-mode-label">TIME DOMAIN (10 ms/div)</span>
-        </div>
+        </h2>
 
         <!-- CRT Oscilloscope Viewport Canvas -->
         <div class="crt-wrapper">
@@ -213,10 +213,10 @@
 
       <!-- RIGHT COLUMN: ML CLASSIFICATION & VALIDATION UNIT -->
       <section class="panel-box validation-panel">
-        <div class="panel-title">
+        <h2 class="panel-title">
           <span>3. ML Validation Unit</span>
           <span class="panel-title-tag">[COMPACT MLP]</span>
-        </div>
+        </h2>
 
         <!-- Injected Condition Card -->
         <div class="validation-card">
@@ -231,8 +231,11 @@
 
         <!-- Independent ML Prediction Card -->
         <div class="validation-card">
-          <div class="val-label">2. Independent ML Prediction</div>
-          <div class="val-value-badge badge-predicted" id="val-predicted-name">--</div>
+          <div class="val-label">2. Independent ML Prediction <span id="val-last-frame-tag" class="last-frame-tag" hidden>last frame</span></div>
+          <div class="val-pred-row">
+            <div class="val-value-badge badge-predicted waiting" id="val-predicted-name">--</div>
+            <span id="val-domain-tag" class="domain-tag" hidden>not reliable at 60 Hz</span>
+          </div>
           <div id="val-domain-note" class="domain-note" hidden></div>
         </div>
 
@@ -259,9 +262,9 @@
 
     <!-- BOTTOM SECTION 1: EXTRACTED ELECTRICAL FEATURES MATRIX -->
     <section class="features-section">
-      <div class="features-heading">
+      <h2 class="features-heading">
         4. Extracted Electrical Feature Vector (DSP Matrix) <span id="features-phase-note" class="features-phase-note"></span>
-      </div>
+      </h2>
 
       <div class="features-grid">
         <div class="feature-card">
@@ -309,10 +312,10 @@
     <!-- BOTTOM SECTION 2: CHRONOLOGICAL EXPERIMENT TERMINAL LOG -->
     <section class="terminal-card">
       <div class="terminal-header">
-        <span class="terminal-title">&gt; Experiment &amp; Validation Log</span>
+        <h2 class="terminal-title">&gt; Experiment &amp; Validation Log</h2>
         <div class="terminal-header-actions">
           <span id="log-count" class="log-count">0 windows</span>
-          <button class="btn-secondary btn-compact" onclick="exportLogCSV()">Export CSV</button>
+          <button class="btn-secondary btn-compact" id="btn-export-csv" onclick="exportLogCSV()" disabled>Export CSV</button>
         </div>
       </div>
 

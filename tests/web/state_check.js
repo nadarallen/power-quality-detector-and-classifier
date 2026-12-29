@@ -19,8 +19,45 @@ const dummyEl = () => ({
   classList: { add() {}, remove() {}, toggle() {} },
   setAttribute() {},
   addEventListener() {},
+  appendChild() {},
+  append() {},
   getContext: () => null,
 });
+
+const elements = {};
+const getOrCreateEl = (key) => {
+  if (!elements[key]) {
+    const classes = new Set();
+    elements[key] = {
+      textContent: '',
+      innerHTML: '',
+      style: {},
+      hidden: false,
+      disabled: false,
+      className: '',
+      classList: {
+        add(c) { classes.add(c); },
+        remove(c) { classes.delete(c); },
+        toggle(c, force) {
+          if (force === undefined) {
+            if (classes.has(c)) classes.delete(c); else classes.add(c);
+          } else if (force) {
+            classes.add(c);
+          } else {
+            classes.delete(c);
+          }
+        },
+        contains(c) { return classes.has(c); },
+      },
+      setAttribute() {},
+      addEventListener() {},
+      querySelector: () => null,
+      prepend() {},
+      getContext: () => null,
+    };
+  }
+  return elements[key];
+};
 
 const context = {
   console: { log() {}, warn() {}, error() {} },
@@ -32,11 +69,12 @@ const context = {
   JSON,
   Date,
   document: {
-    getElementById: () => null,
-    querySelector: () => null,
+    getElementById: (id) => getOrCreateEl(`#${id}`),
+    querySelector: (sel) => getOrCreateEl(sel),
     querySelectorAll: () => [],
     addEventListener: () => {},
     createElement: dummyEl,
+    createTextNode: (t) => ({ textContent: t }),
   },
   window: {
     addEventListener: () => {},
@@ -94,5 +132,46 @@ const modeText = context.getTelemetryModeText({
   hardware_state: 'CONNECTED',
 });
 assert.ok(modeText.includes('REPLAYING RECORDED SIMULINK WAVEFORMS'));
+
+// 7. Item 1: Outside live, mode lamp must not say acquiring or replaying
+context.applyConnectionState('offline');
+const offlineModeText = elements['#status-mode-text'].textContent;
+assert.ok(!/acquiring|replaying/i.test(offlineModeText), `Expected no acquiring/replaying when offline, got: ${offlineModeText}`);
+
+// 8. Item 2: Offline/stale dims prediction & shows last frame tag
+assert.ok(elements['.validation-panel'].classList.contains('is-stale-data'), 'Expected .validation-panel to have is-stale-data when offline');
+assert.equal(elements['#val-last-frame-tag'].hidden, false, 'Expected #val-last-frame-tag to be visible when offline');
+
+// 9. Item 4: Waiting prediction box has waiting class (not green)
+context.showWaitingForData('SIMULINK');
+assert.ok(elements['#val-predicted-name'].classList.contains('waiting'), 'Expected #val-predicted-name to have waiting class');
+
+// 10. Item 6: Log count matches rows and enables export button
+vm.runInContext(
+  "currentPrediction = { predicted_class: 'Sag', confidence: 0.92 }; currentFeatures = { rms_voltage: 0.78, thd: 1.5 };",
+  context
+);
+context.logExperimentEvent();
+assert.equal(elements['#log-count'].textContent, '1 window');
+assert.equal(elements['#btn-export-csv'].disabled, false);
+
+// 11. Coming back to recorded data shows its own last frame, and old data is not called live
+vm.runInContext(`
+  setInjectionMode('simulation', false);
+  lastTelemetry = {
+    source_type: 'simulink', device_id: 'REPLAY_IEEE9BUS', frames_processed: 5,
+    waveforms: { L1: [0, 1], L2: [0, 1], L3: [0, 1] },
+    phases: Object.fromEntries(['L1', 'L2', 'L3'].map((p) => [p, { classification: 'Swell', confidence: 0.9 }])),
+  };
+  lastTelemetryReceivedAt = Date.now() - 60000;
+  serverReachable = true;
+  setInjectionMode('simulink', false);
+`, context);
+assert.equal(elements['#val-predicted-name'].textContent, 'SWELL');
+assert.equal(elements['#val-last-frame-tag'].hidden, false);
+assert.equal(elements['#val-result-banner'].textContent, 'NO LIVE DATA');
+assert.equal(vm.runInContext('experimentLog[0].mode + experimentLog[0].predicted', context), 'SIMULINKSwell');
+assert.equal(elements['#log-count'].textContent, `${vm.runInContext('experimentLog.length', context)} windows`);
+assert.ok(vm.runInContext('Date.now() - lastTelemetryReceivedAt', context) >= 60000);
 
 console.log('state_check.js: all assertions passed');

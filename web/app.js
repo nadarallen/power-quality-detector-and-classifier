@@ -33,6 +33,7 @@ const SCALER_SCALE = [0.11520105, 0.26324074, 0.43368028, 3.74957678, 51.5622536
 
 let modelWeights = null;
 let experimentLog = [];
+const MAX_LOG_ROWS = 200;
 
 // Sample Waveform Data Buffers (1000 samples @ 5000 Hz = 200 ms signal window)
 const SAMPLE_RATE = 5000;
@@ -603,7 +604,7 @@ function updateUI() {
 // Log event to Experiment Terminal Stream
 function logExperimentEvent() {
   const container = document.getElementById('terminal-log-container');
-  if (!container) return;
+  if (!container || !currentPrediction || !currentFeatures) return;
 
   const timeStr = new Date().toLocaleTimeString();
   const isMatch = (currentInjectedDisturbance.toLowerCase() === currentPrediction.predicted_class.toLowerCase());
@@ -619,8 +620,6 @@ function logExperimentEvent() {
     thd: `${currentFeatures.thd.toFixed(2)}%`,
     result: isMatch ? 'MATCH' : 'MISMATCH'
   };
-
-  experimentLog.unshift(eventItem);
 
   const line = document.createElement('div');
   line.className = 'terminal-line';
@@ -650,7 +649,32 @@ function logExperimentEvent() {
   appendSpan('', `THD: ${eventItem.thd}`);
   appendSpan(isMatch ? 'terminal-pass' : 'terminal-fail', eventItem.result);
 
+  addLogRow(container, line, eventItem);
+}
+
+// Every row on screen has one entry in experimentLog, so the count and the CSV match the list.
+function addLogRow(container, line, entry) {
+  const emptyEl = container.querySelector('.log-empty');
+  if (emptyEl) emptyEl.remove();
   container.prepend(line);
+  experimentLog.unshift(entry);
+  while (experimentLog.length > MAX_LOG_ROWS) {
+    experimentLog.pop();
+    container.lastElementChild.remove();
+  }
+  updateLogCount();
+}
+
+function updateLogCount() {
+  const countEl = document.getElementById('log-count');
+  if (countEl) {
+    const n = experimentLog.length;
+    countEl.textContent = `${n} ${n === 1 ? 'window' : 'windows'}`;
+  }
+  const exportBtn = document.getElementById('btn-export-csv');
+  if (exportBtn) {
+    exportBtn.disabled = (experimentLog.length === 0);
+  }
 }
 
 // Export experiment log to CSV file
@@ -690,7 +714,7 @@ function setSelectedPhase(phase) {
 
   if (currentInjectionMode === 'simulink') {
     if (lastTelemetry) {
-      handleTelemetryData(lastTelemetry);
+      redrawLastFrame();
     }
     return;
   }
@@ -823,9 +847,10 @@ function setInjectionMode(mode, notifyServer = true, isUserAction = true) {
 
   if (mode === 'simulink' || mode === 'hardware') {
     if (lastTelemetry && hasServerFrames(lastTelemetry)) {
-      handleTelemetryData(lastTelemetry);
+      redrawLastFrame();
     } else {
       showWaitingForData(mode === 'hardware' ? 'HARDWARE' : 'SIMULINK');
+      applyConnectionState(serverReachable ? 'waiting' : 'offline');
     }
   } else {
     latestTelemetrySpectrum = null;
@@ -1030,28 +1055,28 @@ function drawScopeScreen() {
       drawTrace(waveformL3, PHASE_COLORS['L3']);
 
       // CRT Graticule Legend
-      ctx.font = '10px JetBrains Mono, monospace';
+      ctx.font = '12px ui-monospace, monospace';
       ctx.fillStyle = PHASE_COLORS['L1'];
-      ctx.fillText('● L1 (0°)', 14, 20);
+      ctx.fillText('● L1 (0°)', 42, 16);
       ctx.fillStyle = PHASE_COLORS['L2'];
-      ctx.fillText('● L2 (-120°)', 80, 20);
+      ctx.fillText('● L2 (-120°)', 118, 16);
       ctx.fillStyle = PHASE_COLORS['L3'];
-      ctx.fillText('● L3 (+120°)', 160, 20);
+      ctx.fillText('● L3 (+120°)', 204, 16);
     } else if (scopeChannel === 'L1') {
       drawTrace(waveformL1, PHASE_COLORS['L1']);
-      ctx.font = '10px JetBrains Mono, monospace';
+      ctx.font = '12px ui-monospace, monospace';
       ctx.fillStyle = PHASE_COLORS['L1'];
-      ctx.fillText('● PHASE A (L1 0°)', 14, 20);
+      ctx.fillText('● PHASE A (L1 0°)', 42, 16);
     } else if (scopeChannel === 'L2') {
       drawTrace(waveformL2, PHASE_COLORS['L2']);
-      ctx.font = '10px JetBrains Mono, monospace';
+      ctx.font = '12px ui-monospace, monospace';
       ctx.fillStyle = PHASE_COLORS['L2'];
-      ctx.fillText('● PHASE B (L2 -120°)', 14, 20);
+      ctx.fillText('● PHASE B (L2 -120°)', 42, 16);
     } else if (scopeChannel === 'L3') {
       drawTrace(waveformL3, PHASE_COLORS['L3']);
-      ctx.font = '10px JetBrains Mono, monospace';
+      ctx.font = '12px ui-monospace, monospace';
       ctx.fillStyle = PHASE_COLORS['L3'];
-      ctx.fillText('● PHASE C (L3 +120°)', 14, 20);
+      ctx.fillText('● PHASE C (L3 +120°)', 42, 16);
     }
   } else {
     // --- GENUINE FFT HARMONIC SPECTRUM BAR GRAPH ---
@@ -1180,9 +1205,15 @@ function showWaitingForData(sourceName) {
   if (injElem) injElem.textContent = 'NO DATA YET';
   if (predElem) {
     predElem.textContent = 'NO DATA YET';
+    predElem.classList.add('waiting');
+    predElem.classList.remove('unreliable');
     predElem.style.borderColor = '';
     predElem.style.color = '';
   }
+  const domainTag = document.getElementById('val-domain-tag');
+  if (domainTag) domainTag.hidden = true;
+  const lastFrameTag = document.getElementById('val-last-frame-tag');
+  if (lastFrameTag) lastFrameTag.hidden = true;
   if (domainNote) {
     domainNote.hidden = true;
     domainNote.textContent = '';
@@ -1330,7 +1361,30 @@ function applyConnectionState(state, now = Date.now()) {
     }`;
   }
 
-  if (isExternalMode && (effectiveState === 'stale' || effectiveState === 'offline')) {
+  const modeTextEl = document.getElementById('status-mode-text');
+  if (modeTextEl && isExternalMode && effectiveState !== 'live') {
+    if (currentInjectionMode === 'simulink') {
+      modeTextEl.textContent = effectiveState === 'offline'
+        ? 'Mode: recorded Simulink, offline'
+        : 'Mode: recorded Simulink, no data';
+    } else {
+      modeTextEl.textContent = effectiveState === 'offline'
+        ? 'Mode: ESP32 hardware, offline'
+        : 'Mode: ESP32 hardware, no data';
+    }
+  }
+
+  const isStaleOrOffline = isExternalMode && (effectiveState === 'stale' || effectiveState === 'offline');
+  const valPanel = document.querySelector('.validation-panel');
+  if (valPanel) {
+    valPanel.classList.toggle('is-stale-data', isStaleOrOffline);
+  }
+  const lastFrameTag = document.getElementById('val-last-frame-tag');
+  if (lastFrameTag) {
+    lastFrameTag.hidden = !isStaleOrOffline;
+  }
+
+  if (isStaleOrOffline) {
     const simStatus = document.getElementById('simulink-stream-status');
     if (simStatus) {
       simStatus.textContent = effectiveState === 'offline' ? 'OFFLINE' : 'no new data';
@@ -1347,6 +1401,21 @@ function applyConnectionState(state, now = Date.now()) {
       valBanner.textContent = 'NO LIVE DATA';
     }
   }
+}
+
+// Draw the last server frame again (mode or phase switch) without counting it as a new one.
+function redrawLastFrame() {
+  const receivedAt = lastTelemetryReceivedAt;
+  const reachable = serverReachable;
+  handleTelemetryData(lastTelemetry);
+  lastTelemetryReceivedAt = receivedAt;
+  serverReachable = reachable;
+  applyConnectionState(deriveConnectionState({
+    serverReachable,
+    hasFrame: hasServerFrames(lastTelemetry),
+    lastFrameAt: lastTelemetryReceivedAt,
+    now: Date.now()
+  }));
 }
 
 function handleTelemetryData(telem) {
@@ -1458,14 +1527,26 @@ function handleTelemetryData(telem) {
 
     const predLabel = p.raw_model_prediction || p.classification;
     const predElem = document.getElementById('val-predicted-name');
+    const domainTag = document.getElementById('val-domain-tag');
     const isDomainMismatch = p.domain_status === 'MODEL_DOMAIN_MISMATCH';
     if (predElem && predLabel) {
-      predElem.textContent = isDomainMismatch
-        ? `${predLabel.toUpperCase()} (UNRELIABLE FOR 60 HZ)`
-        : predLabel.toUpperCase();
-      const pColor = DISTURBANCE_COLORS[predLabel] || '#00ff66';
-      predElem.style.borderColor = pColor;
-      predElem.style.color = pColor;
+      predElem.classList.remove('waiting');
+      predElem.textContent = predLabel.toUpperCase();
+      if (isDomainMismatch) {
+        predElem.classList.add('unreliable');
+        predElem.title = 'UNRELIABLE FOR 60 HZ';
+        predElem.style.borderColor = '';
+        predElem.style.color = '';
+      } else {
+        predElem.classList.remove('unreliable');
+        predElem.title = '';
+        const pColor = DISTURBANCE_COLORS[predLabel] || '#00ff66';
+        predElem.style.borderColor = pColor;
+        predElem.style.color = pColor;
+      }
+    }
+    if (domainTag) {
+      domainTag.hidden = !isDomainMismatch;
     }
 
     const domainNote = document.getElementById('val-domain-note');
@@ -1510,7 +1591,10 @@ function handleTelemetryData(telem) {
       const pval = document.getElementById(`pval-${cls}`);
       const isPred = predLabel && cls.toLowerCase() === predLabel.toLowerCase() && typeof p.confidence === 'number' && Number.isFinite(p.confidence);
       const pct = isPred ? (p.confidence * 100.0).toFixed(1) : null;
-      if (pbar) pbar.style.width = isPred ? `${pct}%` : '0%';
+      if (pbar) {
+        pbar.style.width = isPred ? `${pct}%` : '0%';
+        pbar.style.background = isDomainMismatch ? '#5c6b7a' : '';
+      }
       if (pval) pval.textContent = isPred ? `${pct}%` : '--';
     });
 
@@ -1626,10 +1710,16 @@ function handleTelemetryData(telem) {
         spanCheck.textContent = `${checkStr} (#${telem.frames_processed})`;
 
         line.append(spanTime, spanMode, spanNode, spanRms, spanThd, spanFreq, spanPred, spanCheck);
-        logContainer.prepend(line);
-        while (logContainer.children.length > 50) {
-          logContainer.removeChild(logContainer.lastChild);
-        }
+        addLogRow(logContainer, line, {
+          time: timeStr,
+          mode: 'SIMULINK',
+          injected: 'not recorded',
+          predicted: predLabel || '--',
+          confidence: Number.isFinite(p.confidence) ? `${(p.confidence * 100).toFixed(1)}%` : '--',
+          rms: Number.isFinite(p.rms_voltage) ? p.rms_voltage.toFixed(3) : '--',
+          thd: thdStr,
+          result: checkStr
+        });
       }
     }
   } else {
