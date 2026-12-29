@@ -558,7 +558,7 @@ input[type="range"]:focus-visible {
   font-weight: 800;
   letter-spacing: 0.06em;
   margin-bottom: 0.85rem;
-  transition: all 0.2s ease;
+  /* No transition: with new frames several times a second a fade shows the old colour. */
 }
 
 .result-banner.match,

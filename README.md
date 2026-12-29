@@ -1,10 +1,10 @@
 # AI-Based Real-Time Power Quality Disturbance Classification Using Machine Learning with IEEE 9-Bus Simulation
 
 > **Current Lifecycle Phase:** Phase 4 — Proper 60-Hz ML Implementation & Evaluation (**COMPLETE**)  
-> **Next Engineering Phase:** Phase 5 — Live Simulink Demonstration MVP (**PENDING**)  
+> **Next Engineering Phase:** Phase 5 — Live Simulink Demonstration MVP (**SOFTWARE REPLAY BUILT**, MATLAB parts not built)  
 > **Optional Extension:** Phase 6 — Embedded ESP32 Hardware-in-the-Loop Deployment (**FUTURE / OPTIONAL**)  
 >
-> [![Tests](https://img.shields.io/badge/tests-323%20passed-brightgreen.svg)](tests/)
+> [![Tests](https://img.shields.io/badge/tests-386%20passed-brightgreen.svg)](tests/)
 > [![Sampling](https://img.shields.io/badge/sampling-5%20kHz%20%7C%20200%20ms-blue.svg)](dsp/)
 > [![Grid](https://img.shields.io/badge/grid-WSCC%2060%20Hz%20IEEE%209--bus-orange.svg)](IEEE_9bus/)
 > [![Classes](https://img.shields.io/badge/classes-8%20disturbances%20audited-success.svg)](data/ieee9bus_60hz/)
@@ -15,6 +15,22 @@
 ## Project Context
 
 This is my 2026 college major project (Allen Nadar). I built the IEEE 9-bus simulation model in MATLAB/Simulink, generated the disturbance datasets from it, and built the machine learning pipeline that detects and classifies the disturbances.
+
+---
+
+## Screenshots
+
+**Live web dashboard** (`server.py`): a recorded sag from the IEEE 9-bus model is replayed and the grid check flags it.
+
+![Live dashboard with three-phase waveforms, a red DISTURBANCE DETECTED badge and the measured values](docs/images/dashboard-live.png)
+
+| Stream stopped: old values are marked, never shown as live | Built-in 50 Hz simulator: inject a disturbance and classify it | Phone |
+|---|---|---|
+| ![Dashboard with a NO LIVE DATA banner and a dimmed last frame](docs/images/dashboard-stopped.png) | ![Dashboard in Math Sim mode with an injected voltage sag classified as sag](docs/images/dashboard-simulator.png) | <img src="docs/images/dashboard-phone.png" width="260" alt="Dashboard on a phone during a detected disturbance"> |
+
+**Research dashboard** (`app.py`): browse the recorded 60 Hz dataset and run the 60 Hz model on it.
+
+![Streamlit dashboard with a harmonics waveform, prediction probabilities and the 32-feature table](docs/images/research-dashboard.png)
 
 ---
 
@@ -113,12 +129,12 @@ The project has completed physical electromagnetic modeling, dataset generation,
   [PHASE 2: 60-HZ DSP & INTEGRATION BRIDGE] --------------> COMPLETE (Gates 3B, 3C)
   [PHASE 3: PHYSICAL 8-CLASS DATASET & QUALITY AUDITS] --> COMPLETE (Gates 3D - 3X)
   [PHASE 4: PROPER 60-HZ MACHINE LEARNING TRAINING] -----> COMPLETE (Gates 4A - 4D)
-  [PHASE 5: LIVE SIMULINK DEMONSTRATION MVP] ------------> FUTURE
+  [PHASE 5: LIVE SIMULINK DEMONSTRATION MVP] ------------> SOFTWARE REPLAY BUILT
   [PHASE 6: EMBEDDED ESP32 HIL EXTENSION] ---------------> FUTURE / OPTIONAL
 ```
 
 - **Phase 4 (Proper 60-Hz ML):** COMPLETE. Trajectory-grouped dataset splitting (zero leakage), train-only scaler fitting, multi-model benchmarking (5 classifiers), hyperparameter tuning, and independent evaluation on locked test partition (99.92% accuracy, 99.93% macro F1).
-- **Phase 5 (Live Demo MVP):** Derivative live Simulink model (`IEEE_9bus_PQD_LIVE_DEMO.slx`), programmatic MATLAB trigger API (`pqd.sag(...)`, etc.), Simulink interactive controls, and streaming CRT dashboard.
+- **Phase 5 (Live Demo MVP):** Built: a tool that replays recorded Simulink waveforms in real time, a server that pushes each frame, and the live web dashboard ([guide](docs/LIVE_DEMO.md)). Not built yet, needs MATLAB: derivative live Simulink model (`IEEE_9bus_PQD_LIVE_DEMO.slx`), programmatic MATLAB trigger API (`pqd.sag(...)`, etc.), Simulink interactive controls, and streaming CRT dashboard.
 - **Phase 6 (Embedded HIL Extension):** Microcontroller ADC sampling and firmware inference on ESP32 hardware.
 
 ---
@@ -206,7 +222,7 @@ power-quality-detector-and-classifier/
 ├── scripts/                       # Dataset generators, validators, and audit scripts
 │   ├── generate_ieee_waveform_graphs.py # Publication-quality standards-annotated waveform generator
 │   └── verify_dataset_freeze.py   # Cryptographic dataset manifest auditor
-├── tests/                         # Complete automated test suite (323 passed)
+├── tests/                         # Complete automated test suite (386 passed)
 ├── web/                           # Live laboratory oscilloscope dashboard UI
 │
 ├── firmware/                      # Optional Phase 6 ESP32 C++ firmware (PlatformIO)
@@ -217,7 +233,27 @@ power-quality-detector-and-classifier/
 
 ---
 
-## 6. Interactive Power Quality Research Dashboard
+## 6. Dashboards
+
+### 6.1 Live web dashboard and demo
+
+Shows three-phase waveforms, a physical grid check, the model's label, measured features and a log you can export as CSV. It works on phones, loads nothing from the internet and says clearly when it is waiting, live, stopped or offline.
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+
+# Terminal 1: the server (this computer only), with a separate demo database
+PQD_EVENT_DB=/tmp/pqd_demo.db PQD_HOP_SAMPLES=500 .venv/bin/python server.py
+
+# Terminal 2: replay recorded waveforms; keys 0 to 7 inject a disturbance, q quits
+.venv/bin/python -m demo.live_rack
+```
+
+Then open <http://127.0.0.1:8500>. The full walkthrough is in [docs/LIVE_DEMO.md](docs/LIVE_DEMO.md).
+
+> **Known limit:** the live server still runs the older 50 Hz model, so its class label is not reliable for this 60 Hz data, and the page says so. Watch the grid check instead. It catches most disturbances, not all.
+
+### 6.2 Research dashboard
 
 The repository includes a modern, interactive Streamlit research platform ([`app.py`](app.py)) demonstrating power-quality disturbance detection and classification across two operational modes:
 
@@ -279,11 +315,11 @@ pytest -v
 ```
 
 **Test Execution Results:**
-- **Total Tests:** 324
-- **Passed:** 323
+- **Total Tests:** 387
+- **Passed:** 386
 - **Skipped:** 1 (needs physical DAQ hardware)
 - **Failed:** 0
-- Checked December 26, 2026 in a fresh Linux clone with Python 3.12.
+- Checked December 29, 2026 on Linux with Python 3.12. The page logic has its own checks: `for f in tests/web/*.js; do node "$f"; done`.
 
 **Which accuracy figure belongs to which model:**
 

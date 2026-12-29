@@ -37,7 +37,7 @@ const getOrCreateEl = (key) => {
       className: '',
       classList: {
         add(c) { classes.add(c); },
-        remove(c) { classes.delete(c); },
+        remove(...cs) { cs.forEach((c) => classes.delete(c)); },
         toggle(c, force) {
           if (force === undefined) {
             if (classes.has(c)) classes.delete(c); else classes.add(c);
@@ -199,5 +199,16 @@ vm.runInContext(`
 `, context);
 assert.equal(vm.runInContext('experimentLog.length', context), 200);
 assert.equal(elements['#log-count'].textContent, '200 windows');
+
+// 15. The 60 Hz warning of a server frame does not stay on in the 50 Hz simulator
+vm.runInContext(`
+  handleTelemetryData({ ...lastTelemetry, frames_processed: 999, domain_status: 'MODEL_DOMAIN_MISMATCH',
+    phases: Object.fromEntries(['L1', 'L2', 'L3'].map((p) => [p, { classification: 'Swell', confidence: 0.9, domain_status: 'MODEL_DOMAIN_MISMATCH' }])) });
+`, context);
+assert.equal(elements['#val-domain-tag'].hidden, false);
+assert.ok(elements['#val-predicted-name'].classList.contains('unreliable'));
+vm.runInContext("setInjectionMode('simulation');", context);
+assert.equal(elements['#val-domain-tag'].hidden, true);
+assert.ok(!elements['#val-predicted-name'].classList.contains('unreliable'));
 
 console.log('state_check.js: all assertions passed');

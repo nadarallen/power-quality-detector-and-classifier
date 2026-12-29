@@ -522,6 +522,13 @@ function updateUI() {
     domainNote.hidden = true;
     domainNote.textContent = '';
   }
+  // The 60 Hz warning belongs to server frames; the simulator makes 50 Hz signals.
+  const domainTag = document.getElementById('val-domain-tag');
+  if (domainTag) domainTag.hidden = true;
+  if (predElem) {
+    predElem.classList.remove('unreliable', 'waiting');
+    predElem.title = '';
+  }
 
   if (injElem) injElem.textContent = currentInjectedDisturbance.toUpperCase();
   if (predElem) predElem.textContent = currentPrediction.predicted_class.toUpperCase();
